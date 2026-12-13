@@ -26,5 +26,5 @@ export const WholesaleEnquiry = model('WholesaleEnquiry', new Schema({
   items: [enquiryItem], pricedSubtotalPaise: Number, totalPaise: { type: Number, default: null }, hasUnpricedItems: Boolean,
   status: { type: String, enum: ['new', 'contacted', 'quoted', 'closed'], default: 'new' }, internalNotes: String,
   quotedTotalPaise: { type: Number, default: null }, buyerMessage: { type: String, default: '' },
-  updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  updatedBy: { type: Schema.Types.ObjectId, ref: 'Team' },
 }, { timestamps: true }));

@@ -28,6 +28,8 @@ Sign in at **/admin/login** after that. Visiting **/admin** while signed out ope
 
 The first-owner claim uses a unique database record so concurrent requests cannot create multiple initial owners. Owner registration also works if customer accounts already exist; customer registration never grants admin access.
 
+Team accounts (`owner`, `manager`, `editor`, and `pending`) are stored in MongoDB collection `MS_Team`; customer accounts are stored in `MS_Users`. Existing records in the legacy `users` collection are not migrated or read by the application. Those accounts will need to be recreated or migrated separately before their owners can sign in.
+
 For production setup, or if you prefer the command line, set these fields in your local `.env`:
 
 ```dotenv

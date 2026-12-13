@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { Product, Post, User, Message, Subscriber, Setup } from './models.js';
+import { Product, Post, User, Team, Message, Subscriber, Setup } from './models.js';
 import { initialProducts, initialPosts } from '../shared/catalog.js';
 import { registerSchema, adminRegisterSchema, loginSchema, productSchema, postSchema, contactSchema, emailSchema } from './validation.js';
 import { financeRouter } from './finance-router.js';
@@ -59,15 +59,17 @@ export function createApp({ config = readConfig(), storage = createImageStorage(
     if (!process.env.JWT_SECRET) return res.status(503).json({ error: 'Account access is not configured. Set JWT_SECRET on the server.' });
     try {
       const token = jwt.verify(req.cookies.masaloo_session || '', process.env.JWT_SECRET, { algorithms: ['HS256'] });
-      if (token.aud !== undefined) throw new Error('This session belongs to a different service.');
-      req.user = await User.findById(token.sub);
+      const Account = token.aud === 'masaloo-team' ? Team : token.aud === 'masaloo-users' ? User : null;
+      if (!Account) throw new Error('This session belongs to a different service.');
+      req.user = await Account.findById(token.sub);
       if (!req.user) return res.status(401).json({ error: 'Please sign in to continue.' });
     } catch { return res.status(401).json({ error: 'Please sign in to continue.' }); }
     next();
   };
   const allow = (...roles) => (req, res, next) => roles.includes(req.user.role) ? next() : res.status(403).json({ error: 'Your role does not have access to this action.' });
   const issueSession = (res, user) => {
-    const token = jwt.sign({}, process.env.JWT_SECRET, { subject: user.id, expiresIn: '7d', algorithm: 'HS256' });
+    const audience = user.role === 'customer' ? 'masaloo-users' : 'masaloo-team';
+    const token = jwt.sign({}, process.env.JWT_SECRET, { subject: user.id, audience, expiresIn: '7d', algorithm: 'HS256' });
     res.cookie('masaloo_session', token, cookieOptions());
   };
 
@@ -81,26 +83,26 @@ export function createApp({ config = readConfig(), storage = createImageStorage(
 
   app.get('/api/auth/admin-registration', requireDb, async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    const hasOwner = Boolean(await User.exists({ role: 'owner' }));
+    const hasOwner = Boolean(await Team.exists({ role: 'owner' }));
     res.json({ firstOwner: !hasOwner, canRegister: hasOwner || localOwnerSetup(req), requiresApproval: hasOwner });
   });
   app.post('/api/auth/admin-register', authLimit, requireDb, async (req, res) => {
     if (!process.env.JWT_SECRET) return res.status(503).json({ error: 'Account registration is not configured yet.' });
     const data = adminRegisterSchema.parse(req.body);
-    if (await User.exists({ email: data.email })) return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
-    const hasOwner = Boolean(await User.exists({ role: 'owner' }));
+    if (await Team.exists({ email: data.email }) || await User.exists({ email: data.email })) return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
+    const hasOwner = Boolean(await Team.exists({ role: 'owner' }));
     if (!hasOwner && !localOwnerSetup(req)) return res.status(403).json({ error: 'The first owner account must be created on the store’s local computer.' });
     const passwordHash = await bcrypt.hash(data.password, 12);
     let claim;
     if (!hasOwner) {
-      try { claim = await Setup.create({ id: 'owner-registration', completedAt: new Date() }); }
+      try { claim = await Setup.create({ id: 'ms-team-owner-registration', completedAt: new Date() }); }
       catch (error) {
         if (error.code === 11000) return res.status(409).json({ error: 'Owner setup is already in progress or complete. Try signing in, or refresh to register a team account.' });
         throw error;
       }
     }
     let user;
-    try { user = await User.create({ name: data.name, email: data.email, passwordHash, role: hasOwner ? 'pending' : 'owner' }); }
+    try { user = await Team.create({ name: data.name, email: data.email, passwordHash, role: hasOwner ? 'pending' : 'owner' }); }
     catch (error) { if (claim) await Setup.deleteOne({ _id: claim._id }); throw error; }
     issueSession(res, user);
     res.status(201).json({ user: publicUser(user), requiresApproval: hasOwner });
@@ -108,10 +110,15 @@ export function createApp({ config = readConfig(), storage = createImageStorage(
   app.post('/api/auth/admin-login', authLimit, requireDb, async (req, res) => {
     if (!process.env.JWT_SECRET) return res.status(503).json({ error: 'Admin sign-in is not configured yet.' });
     const data = loginSchema.parse(req.body);
-    const user = await User.findOne({ email: data.email }).select('+passwordHash');
-    const valid = await bcrypt.compare(data.password, user?.passwordHash || '$2b$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW');
-    if (!user || !valid) return res.status(401).json({ error: 'Email or password is incorrect.' });
-    if (user.role === 'customer') return res.status(403).json({ error: 'This is a customer account. Please use the store account page, or ask the owner for team access.' });
+    const user = await Team.findOne({ email: data.email }).select('+passwordHash');
+    if (!user) {
+      const customer = await User.findOne({ email: data.email }).select('+passwordHash');
+      const customerPasswordValid = await bcrypt.compare(data.password, customer?.passwordHash || '$2b$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW');
+      if (customer && customerPasswordValid) return res.status(403).json({ error: 'This is a customer account. Please use the store account page, or ask the owner for team access.' });
+      return res.status(401).json({ error: 'Email or password is incorrect.' });
+    }
+    const valid = await bcrypt.compare(data.password, user.passwordHash || '$2b$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW');
+    if (!valid) return res.status(401).json({ error: 'Email or password is incorrect.' });
     issueSession(res, user);
     res.json({ user: publicUser(user) });
   });
@@ -119,6 +126,7 @@ export function createApp({ config = readConfig(), storage = createImageStorage(
   app.post('/api/auth/register', authLimit, requireDb, async (req, res) => {
     if (!process.env.JWT_SECRET) return res.status(503).json({ error: 'Set JWT_SECRET before enabling account creation.' });
     const data = registerSchema.parse(req.body);
+    if (await User.exists({ email: data.email }) || await Team.exists({ email: data.email })) return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
     const user = await User.create({ name: data.name, email: data.email, passwordHash: await bcrypt.hash(data.password, 12), role: 'customer' });
     issueSession(res, user);
     res.status(201).json({ user: publicUser(user) });
@@ -126,7 +134,8 @@ export function createApp({ config = readConfig(), storage = createImageStorage(
   app.post('/api/auth/login', authLimit, requireDb, async (req, res) => {
     if (!process.env.JWT_SECRET) return res.status(503).json({ error: 'Set JWT_SECRET before enabling sign in.' });
     const data = loginSchema.parse(req.body);
-    const user = await User.findOne({ email: data.email }).select('+passwordHash');
+    const user = await Team.findOne({ email: data.email }).select('+passwordHash')
+      || await User.findOne({ email: data.email }).select('+passwordHash');
     const valid = await bcrypt.compare(data.password, user?.passwordHash || '$2b$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW');
     if (!user || !valid) return res.status(401).json({ error: 'Email or password is incorrect.' });
     issueSession(res, user);
@@ -150,8 +159,17 @@ export function createApp({ config = readConfig(), storage = createImageStorage(
   app.use('/api/admin/operations', allow('owner', 'manager'), operationsRouter({ storage }));
   app.use('/api/admin/wholesale', allow('owner', 'manager'), wholesaleAdminRouter({ storage }));
   app.get('/api/admin/overview', async (req, res) => {
-    const [products, posts, messages, subscribers] = await Promise.all([Product.countDocuments(), Post.countDocuments(), Message.countDocuments(), Subscriber.countDocuments()]);
-    res.json({ products, posts, messages, subscribers });
+    const [products, activeProducts, lowStock, posts, publishedPosts, draftPosts, messages, subscribers] = await Promise.all([
+      Product.countDocuments(),
+      Product.countDocuments({ active: true }),
+      Product.countDocuments({ active: true, stock: { $lt: 10 } }),
+      Post.countDocuments(),
+      Post.countDocuments({ published: true }),
+      Post.countDocuments({ published: { $ne: true } }),
+      Message.countDocuments(),
+      Subscriber.countDocuments(),
+    ]);
+    res.json({ products, activeProducts, lowStock, posts, publishedPosts, draftPosts, messages, subscribers });
   });
   app.get('/api/admin/products', allow('owner', 'manager'), async (req, res) => res.json({ products: await Product.find().sort({ createdAt: -1 }).lean() }));
   app.post('/api/admin/products', allow('owner', 'manager'), async (req, res) => {
@@ -189,12 +207,39 @@ export function createApp({ config = readConfig(), storage = createImageStorage(
     res.json({ ok: true });
   });
   app.get('/api/admin/messages', allow('owner', 'manager'), async (req, res) => res.json({ messages: await Message.find().sort({ createdAt: -1 }).limit(200).lean() }));
-  app.get('/api/admin/users', allow('owner'), async (req, res) => res.json({ users: (await User.find().sort({ createdAt: -1 })).map(publicUser) }));
+  app.get('/api/admin/users', allow('owner'), async (req, res) => {
+    const [team, customers] = await Promise.all([Team.find(), User.find()]);
+    res.json({ users: [...team, ...customers].sort((a, b) => b.createdAt - a.createdAt).map(publicUser) });
+  });
   app.patch('/api/admin/users/:id/role', allow('owner'), async (req, res) => {
     const role = z.enum(['manager', 'editor', 'customer']).parse(req.body.role);
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid account.' });
-    const user = await User.findOneAndUpdate({ _id: req.params.id, role: { $ne: 'owner' } }, { $set: { role } }, { new: true });
-    if (!user) return res.status(400).json({ error: 'Owner accounts cannot be changed here.' });
+    const [teamUser, customer] = await Promise.all([
+      Team.findById(req.params.id).select('+passwordHash'),
+      User.findById(req.params.id).select('+passwordHash'),
+    ]);
+    const current = teamUser || customer;
+    if (!current || current.role === 'owner') return res.status(400).json({ error: 'Owner accounts cannot be changed here.' });
+    const targetModel = role === 'customer' ? User : Team;
+    let user;
+    if ((current.role === 'customer') === (role === 'customer')) {
+      user = await targetModel.findOneAndUpdate({ _id: current._id }, { $set: { role } }, { new: true });
+    } else {
+      const movedAccount = current.toObject();
+      movedAccount.role = role;
+      user = await targetModel.create(movedAccount);
+      const sourceModel = current.role === 'customer' ? User : Team;
+      let removal;
+      try { removal = await sourceModel.deleteOne({ _id: current._id }); }
+      catch (error) {
+        await targetModel.deleteOne({ _id: user._id });
+        throw error;
+      }
+      if (removal.deletedCount !== 1) {
+        await targetModel.deleteOne({ _id: user._id });
+        return res.status(409).json({ error: 'This account changed while being updated. Refresh and try again.' });
+      }
+    }
     res.json({ user: publicUser(user) });
   });
 

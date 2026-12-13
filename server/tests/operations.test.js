@@ -5,7 +5,7 @@ import { readdir } from 'node:fs/promises';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { createApp } from '../app.js';
-import { User } from '../models.js';
+import { Team } from '../models.js';
 import { Sale } from '../finance-models.js';
 import { BusinessContact, ExpenseRecord } from '../operations-models.js';
 import { parseBillText } from '../bill-parser.js';
@@ -34,7 +34,7 @@ test('private reviewed bills, salary/rent payments, and business contacts', { ti
   process.env.JWT_SECRET = 'operations-test-only-secret-at-least-thirty-two-characters';
   process.env.NODE_ENV = 'test';
   await mongoose.connect(`mongodb://127.0.0.1:27017/${database}`, { serverSelectionTimeoutMS: 5000 });
-  await Promise.all([User.init(), BusinessContact.init(), ExpenseRecord.init(), Sale.init()]);
+  await Promise.all([Team.init(), BusinessContact.init(), ExpenseRecord.init(), Sale.init()]);
   const server = createApp().listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`, base = origin + '/api/admin/operations', cookies = {};
   const request = async (route, { method = 'GET', body, role = 'owner' } = {}) => {
@@ -48,8 +48,8 @@ test('private reviewed bills, salary/rent payments, and business contacts', { ti
   let salaryId, rentId;
   try {
     for (const role of ['owner', 'manager', 'editor', 'customer', 'pending']) {
-      const user = await User.create({ name: role, email: `${role}@operations.test`, passwordHash: 'session-fixture-only', role });
-      cookies[role] = 'masaloo_session=' + jwt.sign({}, process.env.JWT_SECRET, { subject: user.id, expiresIn: '1h' });
+      const user = await Team.create({ name: role, email: `${role}@operations.test`, passwordHash: 'session-fixture-only', role: role === 'customer' ? 'pending' : role });
+      cookies[role] = 'masaloo_session=' + jwt.sign({}, process.env.JWT_SECRET, { subject: user.id, audience: 'masaloo-team', expiresIn: '1h' });
     }
     await t.test('only owners and managers can access contacts, financial records, and OCR', async () => {
       for (const role of ['visitor', 'editor', 'customer', 'pending']) {

@@ -4,7 +4,7 @@ import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { createApp } from '../app.js';
-import { User, Setup } from '../models.js';
+import { User, Team, Setup, Product, Post, Message, Subscriber } from '../models.js';
 import { isolateTestUploads, removeTestDirectory } from '../../scripts/test-support.mjs';
 
 test('admin registration, initial owner setup, login, and team approval', { timeout: 60000 }, async t => {
@@ -13,7 +13,7 @@ test('admin registration, initial owner setup, login, and team approval', { time
   await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, { serverSelectionTimeoutMS: 5000 });
   process.env.JWT_SECRET = 'admin-auth-test-secret-with-at-least-thirty-two-characters';
   process.env.NODE_ENV = 'test';
-  await Promise.all([User.init(), Setup.init()]);
+  await Promise.all([User.init(), Team.init(), Setup.init()]);
   const server = createApp().listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}/api`;
@@ -40,25 +40,42 @@ test('admin registration, initial owner setup, login, and team approval', { time
       assert.equal((await request('/auth/admin-register', { method: 'POST', body: credentials })).status, 403);
       process.env.NODE_ENV = 'test';
       assert.equal((await request('/auth/admin-register', { method: 'POST', host: 'store.example', body: credentials })).status, 403);
+      assert.equal(await Team.countDocuments(), 0);
       assert.equal(await User.countDocuments(), 0);
     });
     await t.test('registration validates confirmation and reports initial setup availability', async () => {
       const status = await request('/auth/admin-registration');
       assert.deepEqual(status.data, { firstOwner: true, canRegister: true, requiresApproval: false });
       assert.equal((await request('/auth/admin-register', { method: 'POST', body: { ...credentials, confirmPassword: 'does-not-match' } })).status, 400);
-      assert.equal(await Setup.countDocuments({ id: 'owner-registration' }), 0);
+      assert.equal(await Setup.countDocuments({ id: 'ms-team-owner-registration' }), 0);
     });
     await t.test('concurrent initial signups create only one owner', async () => {
       const results = await Promise.all([
         request('/auth/admin-register', { method: 'POST', body: credentials }),
         request('/auth/admin-register', { method: 'POST', body: { ...credentials, name: 'Other Applicant', email: 'other@masaloo.test', role: 'owner' } }),
       ]);
-      assert.equal(await User.countDocuments({ role: 'owner' }), 1);
-      assert.equal(await Setup.countDocuments({ id: 'owner-registration' }), 1);
+      assert.equal(Team.collection.name, 'MS_Team');
+      assert.equal(User.collection.name, 'MS_Users');
+      assert.equal(await Team.countDocuments({ role: 'owner' }), 1);
+      assert.equal(await User.countDocuments(), 0);
+      assert.equal(await Setup.countDocuments({ id: 'ms-team-owner-registration' }), 1);
       const owner = results.find(result => result.data.user?.role === 'owner');
       assert.equal(owner.status, 201);
       ownerCookie = owner.cookie;
-      assert.equal((await request('/admin/overview', { cookie: ownerCookie })).status, 200);
+      assert.deepEqual((await request('/admin/overview', { cookie: ownerCookie })).data, {
+        products: 0, activeProducts: 0, lowStock: 0, posts: 0, publishedPosts: 0, draftPosts: 0, messages: 0, subscribers: 0,
+      });
+      await Promise.all([
+        Product.create({ id: 'low-spice', name: 'Low Spice', price: 4, stock: 5, active: true }),
+        Product.create({ id: 'hidden-spice', name: 'Hidden Spice', price: 4, stock: 0, active: false }),
+        Post.create({ id: 'published-story', title: 'Published story', published: true }),
+        Post.create({ id: 'draft-story', title: 'Draft story', published: false }),
+        Message.create({ name: 'Visitor', email: 'visitor@masaloo.test', subject: 'Hello', message: 'A note' }),
+        Subscriber.create({ email: 'reader@masaloo.test' }),
+      ]);
+      assert.deepEqual((await request('/admin/overview', { cookie: ownerCookie })).data, {
+        products: 2, activeProducts: 1, lowStock: 1, posts: 2, publishedPosts: 1, draftPosts: 1, messages: 1, subscribers: 1,
+      });
       assert.ok(results.every(result => result.status === 201 || result.status === 409));
     });
     let pending;
@@ -89,7 +106,7 @@ test('admin registration, initial owner setup, login, and team approval', { time
       assert.equal((await request('/admin/users', { cookie: pending.cookie })).status, 403);
     });
     await t.test('an approved owner can sign in again through the dedicated login', async () => {
-      const owner = await User.findOne({ role: 'owner' });
+      const owner = await Team.findOne({ role: 'owner' });
       const result = await request('/auth/admin-login', { method: 'POST', body: { email: owner.email, password: credentials.password } });
       assert.equal(result.status, 200);
       assert.equal(result.data.user.role, 'owner');

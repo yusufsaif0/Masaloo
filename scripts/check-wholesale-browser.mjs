@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { createApp } from '../server/app.js';
-import { User, Product } from '../server/models.js';
+import { Team, Product } from '../server/models.js';
 import { WholesaleBuyer, WholesaleProduct, WholesaleEnquiry } from '../server/wholesale-models.js';
 import { initialProducts } from '../shared/catalog.js';
 import { isolateTestUploads, removeTestDirectory } from './test-support.mjs';
@@ -14,7 +14,7 @@ const databaseName=`masaloo_test_wholesale_browser_${randomUUID().replaceAll('-'
 const uploadDirectory=await isolateTestUploads();
 await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`,{serverSelectionTimeoutMS:5000});
 process.env.JWT_SECRET='wholesale-browser-test-secret-with-no-real-credentials';process.env.NODE_ENV='test';
-await Promise.all([User.init(),Product.init(),WholesaleBuyer.init(),WholesaleProduct.init(),WholesaleEnquiry.init()]);
+await Promise.all([Team.init(),Product.init(),WholesaleBuyer.init(),WholesaleProduct.init(),WholesaleEnquiry.init()]);
 const server=createApp().listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
 const base=`http://127.0.0.1:${server.address().port}`;process.env.CLIENT_ORIGIN=base;
 let browser,page,admin;
@@ -29,7 +29,7 @@ try{
   const seed=JSON.parse(await readFile(new URL('../data/wholesale-catalog.json',import.meta.url),'utf8')).products;
   await WholesaleProduct.insertMany(seed);await Product.insertMany(initialProducts);
   await WholesaleProduct.updateOne({name:'Ajwain'},{$set:{unitPricePaise:18025,minOrderKg:5,stockKg:250}});
-  const owner=await User.create({name:'Wholesale Owner',email:'owner@wholesale.test',passwordHash:'test-session-only',role:'owner'});
+  const owner=await Team.create({name:'Wholesale Owner',email:'owner@wholesale.test',passwordHash:'test-session-only',role:'owner'});
   browser=await chromium.launch({channel:'msedge',headless:true});
   const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
   page=await context.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
@@ -85,7 +85,7 @@ try{
   console.log('PASS: wholesale product detail, separate bulk bag, minimum quantities, price-on-request items, and persisted bulk enquiry.');
 
   const adminContext=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
-  await adminContext.addCookies([{name:'masaloo_session',value:jwt.sign({},process.env.JWT_SECRET,{subject:owner.id,expiresIn:'1h'}),url:base,httpOnly:true,sameSite:'Strict'}]);
+  await adminContext.addCookies([{name:'masaloo_session',value:jwt.sign({},process.env.JWT_SECRET,{subject:owner.id,audience:'masaloo-team',expiresIn:'1h'}),url:base,httpOnly:true,sameSite:'Strict'}]);
   admin=await adminContext.newPage();admin.on('pageerror',error=>errors.push(error.message));
   await admin.goto(`${base}/admin`);
   await admin.getByRole('navigation',{name:'Admin navigation'}).getByRole('button',{name:'Wholesale',exact:true}).click();

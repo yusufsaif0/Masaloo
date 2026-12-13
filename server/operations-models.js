@@ -8,13 +8,13 @@ export const BusinessContact = model('BusinessContact', new Schema({
   type: { type: String, enum: ['customer', 'hotel', 'supplier'], required: true, index: true },
   name: { type: String, required: true }, contactPerson: String, phone: String, email: String,
   address: String, gstNumber: String, notes: String, active: { type: Boolean, default: true },
-  createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  createdBy: { type: Schema.Types.ObjectId, ref: 'Team' },
 }, { timestamps: true }));
 
 const payment = new Schema({
   id: { type: String, required: true }, amountPaise: { ...money, min: 1 }, date: { type: String, required: true },
   method: { type: String, enum: ['cash', 'upi', 'bank', 'card', 'other'], required: true }, note: String,
-  recordedBy: { type: Schema.Types.ObjectId, ref: 'User' }, recordedAt: { type: Date, default: Date.now },
+  recordedBy: { type: Schema.Types.ObjectId, ref: 'Team' }, recordedAt: { type: Date, default: Date.now },
 }, { _id: false });
 const schema = new Schema({
   id: { type: String, required: true, unique: true }, requestFingerprint: { type: String, required: true },
@@ -26,7 +26,7 @@ const schema = new Schema({
   imageName: String, imageHash: String, ocrText: String, ocrConfidence: Number,
   status: { type: String, enum: ['active', 'cancelled'], default: 'active' },
   cancellationReason: String, cancelledAt: Date,
-  createdBy: { type: Schema.Types.ObjectId, ref: 'User' }, cancelledBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  createdBy: { type: Schema.Types.ObjectId, ref: 'Team' }, cancelledBy: { type: Schema.Types.ObjectId, ref: 'Team' },
 }, { timestamps: true });
 schema.index({ periodKey: 1 }, { unique: true, partialFilterExpression: { periodKey: { $type: 'string' } } });
 schema.index({ kind: 1, status: 1, date: -1 });

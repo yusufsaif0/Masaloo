@@ -3,12 +3,15 @@ import mongoose from 'mongoose';
 mongoose.set('bufferTimeoutMS', 3000);
 const { Schema, model } = mongoose;
 
-export const User = model('User', new Schema({
+const accountSchema = roles => new Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true, lowercase: true },
   passwordHash: { type: String, required: true, select: false },
-  role: { type: String, enum: ['owner', 'manager', 'editor', 'customer', 'pending'], default: 'customer' },
-}, { timestamps: true }));
+  role: { type: String, enum: roles, default: roles.includes('customer') ? 'customer' : 'pending' },
+}, { timestamps: true });
+
+export const User = model('User', accountSchema(['customer']), 'MS_Users');
+export const Team = model('Team', accountSchema(['owner', 'manager', 'editor', 'pending']), 'MS_Team');
 
 export const Product = model('Product', new Schema({
   id: { type: String, unique: true, required: true },

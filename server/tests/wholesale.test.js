@@ -7,7 +7,7 @@ import bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createApp } from '../app.js';
-import { User, Product } from '../models.js';
+import { Team, Product } from '../models.js';
 import { WholesaleBuyer, WholesaleProduct, WholesaleEnquiry } from '../wholesale-models.js';
 import { readSourceProducts, sourceProductData, upsertWholesaleImports } from '../wholesale-import.js';
 import { initialProducts } from '../../shared/catalog.js';
@@ -17,7 +17,7 @@ test('wholesale accounts, protected prices, enquiries, and admin management', {t
   const databaseName=`masaloo_test_wholesale_${randomUUID().replaceAll('-','')}`;
   await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`,{serverSelectionTimeoutMS:5000});
   process.env.JWT_SECRET='wholesale-test-secret-at-least-thirty-two-characters';
-  await Promise.all([User.init(),Product.init(),WholesaleBuyer.init(),WholesaleProduct.init(),WholesaleEnquiry.init()]);
+  await Promise.all([Team.init(),Product.init(),WholesaleBuyer.init(),WholesaleProduct.init(),WholesaleEnquiry.init()]);
   const server=createApp().listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
   const base=`http://127.0.0.1:${server.address().port}/api`;
   const cookies={}; let buyerCookie,otherCookie,ownerId,enquiryId;
@@ -29,8 +29,8 @@ test('wholesale accounts, protected prices, enquiries, and admin management', {t
   const editBody={name:seed[0].name,category:seed[0].category,description:seed[0].description,image:seed[0].image,pricePerKg:250.50,minOrderKg:5,stockKg:100,active:true};
   try{
     for(const role of ['owner','manager','editor','customer','pending']){
-      const user=await User.create({name:role,email:`${role}@wholesale.test`,passwordHash:'test-session-only',role});
-      cookies[role]=`masaloo_session=${jwt.sign({},process.env.JWT_SECRET,{subject:user.id,expiresIn:'1h'})}`;
+      const user=await Team.create({name:role,email:`${role}@wholesale.test`,passwordHash:'test-session-only',role:role==='customer'?'pending':role});
+      cookies[role]=`masaloo_session=${jwt.sign({},process.env.JWT_SECRET,{subject:user.id,audience:'masaloo-team',expiresIn:'1h'})}`;
       if(role==='owner')ownerId=user.id;
     }
     await Product.create(initialProducts[0]);await WholesaleProduct.insertMany(seed);

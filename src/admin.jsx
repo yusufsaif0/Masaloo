@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, ArrowUpRight, LogOut, LayoutDashboard, Package, BookOpen, Inbox, UsersRound, Plus, Pencil, Trash2, ShieldCheck, Upload, RefreshCw, Eye, Mail, Leaf, ReceiptText, HandCoins, BarChart3, Trophy, Warehouse } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, LogOut, LayoutDashboard, Package, BookOpen, Inbox, UsersRound, Plus, Pencil, Trash2, ShieldCheck, Upload, RefreshCw, Eye, Mail, Leaf, ReceiptText, HandCoins, BarChart3, Trophy, Warehouse, Menu, X } from 'lucide-react';
 import { useStore } from './store';
 import { Dialog } from './components';
 import { api, money, date } from './api';
@@ -36,6 +36,7 @@ const blankPost = { title: '', excerpt: '', category: 'Kitchen stories', content
 export function Admin() {
   const { user, authLoading, logout, notify, refreshProducts } = useStore();
   const [tab, setTab] = useState('overview');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -53,6 +54,17 @@ export function Admin() {
     finally { setLoading(false); }
   }, [tab, user]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!sidebarOpen) return undefined;
+    const closeOnEscape = event => { if (event.key === 'Escape') setSidebarOpen(false); };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [sidebarOpen]);
   if (authLoading) return <section className="section container empty-state">Opening the team dashboard…</section>;
   if (!user) return <section className="admin-gate container"><ShieldCheck size={45} strokeWidth={1} /><p className="eyebrow">THE MASALOO TEAM</p><h1>A little behind<br /><em>the scenes.</em></h1><p>Sign in with your team account to manage the store.</p><Link to="/account?next=admin" className="button gold">Team sign in <ArrowRight size={16} /></Link><div className="setup-note"><strong>Setting up for the first time?</strong><p>Connect MongoDB in <code>.env</code> and run <code>npm run seed:admin</code> to create your owner account. Setup steps are in the project README.</p></div></section>;
   if (user.role === 'customer') return <section className="admin-gate container"><ShieldCheck size={45} strokeWidth={1} /><h1>Team access.</h1><p>Your account is a customer account. A store owner can assign a team role.</p><Link to="/shop" className="button gold">Back to the shop <ArrowRight size={16} /></Link></section>;
@@ -69,13 +81,102 @@ export function Admin() {
     catch (e) { setError(e.message); }
     finally { setBusy(false); }
   }
-  return <section className="admin-shell container"><aside className="admin-sidebar"><p className="eyebrow">THE SPICE DESK</p><h2>Your store,<br />beautifully managed.</h2><div className="admin-profile"><span>{user.name.charAt(0).toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.role}</small></div></div><nav aria-label="Admin navigation">{visibleTabs.map(([key, label, Icon]) => <button className={tab === key ? 'active' : ''} key={key} onClick={() => { setTab(key); setData(null); }}><Icon size={18} />{label}</button>)}</nav><Link to="/shop" className="admin-store-link">View storefront <ArrowUpRight size={15} /></Link><button className="text-link" onClick={async () => { try { await logout(); navigate('/admin/login'); } catch (e) { setError(e.message); } }}>Sign out <LogOut size={14} /></button></aside><div className="admin-main"><div className="admin-heading"><div><p className="eyebrow">MASALOO / {tabs.find(t => t[0] === tab)?.[1]}</p><h1>{tab === 'overview' ? `Hello, ${user.name.split(' ')[0]}.` : tabs.find(t => t[0] === tab)?.[1]}</h1></div><div className="admin-heading-actions"><button className="icon-button" onClick={externalTabs.includes(tab) ? () => setFinanceRevision(v => v + 1) : load} disabled={loading} aria-label="Refresh dashboard"><RefreshCw size={18} /></button>{['products', 'blogs'].includes(tab) && <button className="button gold" onClick={() => setEdit({ ...(tab === 'products' ? blankProduct : blankPost) })}><Plus size={15} />{tab === 'products' ? 'Add a spice' : 'Write a story'}</button>}</div></div>{error && <p className="notice error" role="alert">{error}</p>}{financeTabs.includes(tab) && <Suspense fallback={<div className="admin-loading">Opening sales management…</div>}><FinanceModule key={tab} mode={tab} revision={financeRevision} /></Suspense>}{operationsTabs.includes(tab) && <Suspense fallback={<div className="admin-loading">Opening business records?</div>}><Operations key={tab} mode={tab} revision={financeRevision} /></Suspense>}{tab === 'wholesale' && <Suspense fallback={<div className="admin-loading">Opening wholesale management?</div>}><WholesaleAdmin revision={financeRevision} /></Suspense>}{loading ? <div className="admin-loading">Opening your spice desk…</div> : data && <>
-    {tab === 'overview' && <><p className="muted">A little care behind every good kitchen.</p><div className="stat-grid">{[['products', 'Spices in your catalog', Package], ['posts', 'Stories in your journal', BookOpen], ['messages', 'Messages received', Inbox], ['subscribers', 'Newsletter subscribers', Mail]].map(([key, label, Icon]) => <div className="stat-card" key={key}><Icon size={21} strokeWidth={1.3} /><strong>{data[key]}</strong><span>{label}</span></div>)}</div><div className="admin-welcome"><Leaf size={38} strokeWidth={1} /><h2>Good things grow with care.</h2><p>Keep your collection fresh, share a kitchen story, or check in with your customers.</p><div>{visibleTabs.filter(t => t[0] !== 'overview').map(([key, label, Icon]) => <button className="button outline" onClick={() => setTab(key)} key={key}>{label}<ArrowRight size={14} /></button>)}</div></div><div className="notice"><ShieldCheck size={22} /><p>You’re signed in as <strong>{user.role}</strong>. {user.role === 'owner' ? 'You can manage the collection, stories, enquiries, and team roles.' : user.role === 'manager' ? 'You can manage products, prices, stories, and enquiries.' : 'You can create, edit, publish, and delete journal stories.'}</p></div></>}
+  return <section className="admin-shell container">
+      {sidebarOpen && <button className="admin-drawer-backdrop" onClick={() => setSidebarOpen(false)} aria-label="Close admin menu" />}
+      <aside className={`admin-sidebar${sidebarOpen ? ' is-open' : ''}`} id="admin-sidebar-navigation" aria-label="Admin sidebar">
+        <button className="admin-sidebar-close icon-button" onClick={() => setSidebarOpen(false)} aria-label="Close admin menu"><X size={20} /></button>
+        <p className="eyebrow">THE SPICE DESK</p>
+        <h2>Your store,<br />beautifully managed.</h2>
+        <div className="admin-profile"><span>{user.name.charAt(0).toUpperCase()}</span><div><strong>{user.name}</strong><small>{user.role}</small></div></div>
+        <nav aria-label="Admin navigation">{visibleTabs.map(([key, label, Icon]) => <button className={tab === key ? 'active' : ''} key={key} onClick={() => { setTab(key); setData(null); setSidebarOpen(false); }}><Icon size={18} />{label}</button>)}</nav>
+        <Link to="/shop" className="admin-store-link">View storefront <ArrowUpRight size={15} /></Link>
+        <button className="text-link" onClick={async () => { try { await logout(); navigate('/admin/login'); } catch (e) { setError(e.message); } }}>Sign out <LogOut size={14} /></button>
+      </aside>
+      <div className="admin-main">
+        <div className="admin-heading">
+          <div>
+            <nav className="admin-breadcrumb" aria-label="Breadcrumb"><button onClick={() => setTab('overview')}>Admin</button><span aria-hidden="true">/</span><span aria-current="page">{tabs.find(t => t[0] === tab)?.[1]}</span></nav>
+            <h1 className={tab === 'overview' ? 'admin-greeting' : undefined}>{tab === 'overview' ? `Hello, ${user.name.split(' ')[0]}.` : tabs.find(t => t[0] === tab)?.[1]}</h1>
+          </div>
+          <div className="admin-heading-actions">
+            <button className="icon-button admin-menu-toggle" onClick={() => setSidebarOpen(true)} aria-label="Open admin menu" aria-controls="admin-sidebar-navigation" aria-expanded={sidebarOpen}><Menu size={20} /></button>
+            {tab !== 'overview' && <button className="icon-button" onClick={externalTabs.includes(tab) ? () => setFinanceRevision(v => v + 1) : load} disabled={loading} aria-label="Refresh dashboard"><RefreshCw size={18} /></button>}
+            {['products', 'blogs'].includes(tab) && <button className="button gold" onClick={() => setEdit({ ...(tab === 'products' ? blankProduct : blankPost) })}><Plus size={15} />{tab === 'products' ? 'Add a spice' : 'Write a story'}</button>}
+          </div>
+        </div>
+        {error && <p className="notice error" role="alert">{error}</p>}
+        {financeTabs.includes(tab) && <Suspense fallback={<div className="admin-loading">Opening sales management…</div>}><FinanceModule key={tab} mode={tab} revision={financeRevision} /></Suspense>}
+        {operationsTabs.includes(tab) && <Suspense fallback={<div className="admin-loading">Opening business records?</div>}><Operations key={tab} mode={tab} revision={financeRevision} /></Suspense>}
+        {tab === 'wholesale' && <Suspense fallback={<div className="admin-loading">Opening wholesale management?</div>}><WholesaleAdmin revision={financeRevision} /></Suspense>}
+        {loading ? <div className="admin-loading">Opening your spice desk…</div> : data && <>
+    {tab === 'overview' && <AdminOverview data={data} visibleTabs={visibleTabs} setTab={setTab} role={user.role} />}
     {tab === 'products' && <><p className="muted admin-caption">Manage prices, stock, local images, and visibility. Changes appear in the storefront immediately.</p><div className="table-wrap"><table><thead><tr><th>Spice</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>{data.products.map(p => <tr key={p.id}><td><div className="table-product"><img src={p.image} alt="" /><div><strong>{p.name}</strong><small>{p.category} · {p.weight}</small></div></div></td><td>{money(p.price)}</td><td><span className={p.stock < 10 ? 'low-stock' : ''}>{p.stock}</span></td><td><span className={`status-tag ${p.active ? 'live' : ''}`}>{p.active ? 'Live' : 'Hidden'}</span></td><td><div className="table-actions"><button className="icon-button" aria-label={`Edit ${p.name}`} onClick={() => setEdit(p)}><Pencil size={16} /></button><button className="icon-button danger" aria-label={`Delete ${p.name}`} onClick={() => setRemove(p)}><Trash2 size={16} /></button></div></td></tr>)}</tbody></table>{!data.products.length && <p className="empty-state">Your first spice is waiting to be added.</p>}</div></>}
     {tab === 'blogs' && <><p className="muted admin-caption">A new idea every day. Save drafts or publish stories to the spice journal.</p><div className="admin-posts">{data.posts.map(p => <article key={p.id}><img src={p.image} alt="" /><div><span className={`status-tag ${p.published ? 'live' : ''}`}>{p.published ? 'Published' : 'Draft'}</span><h3>{p.title}</h3><p className="muted">{date(p.createdAt)} · {p.category}</p></div><div className="table-actions">{p.published && <Link className="icon-button" to={`/blog/${p.id}`} aria-label={`View ${p.title}`}><Eye size={17} /></Link>}<button className="icon-button" onClick={() => setEdit(p)} aria-label={`Edit ${p.title}`}><Pencil size={16} /></button><button className="icon-button danger" onClick={() => setRemove(p)} aria-label={`Delete ${p.title}`}><Trash2 size={16} /></button></div></article>)}{!data.posts.length && <p className="empty-state">Every kitchen has a story. Start with yours.</p>}</div></>}
     {tab === 'messages' && <div className="inbox-list">{data.messages.map(m => <article key={m._id}><div><h3>{m.subject}</h3><span>{date(m.createdAt)}</span></div><p className="message-sender">{m.name} · <a href={`mailto:${m.email}`}>{m.email}</a></p><p className="message-body">{m.message}</p></article>)}{!data.messages.length && <div className="empty-state"><Inbox size={40} strokeWidth={1} /><h2>A quiet inbox.</h2><p>Customer messages from the contact page will appear here.</p></div>}</div>}
     {tab === 'users' && <><div className="notice"><ShieldCheck size={24} /><p>New team registrations await approval. Assign a manager or editor role to approve access. Store customers remain separate, and owner accounts are protected.</p></div><div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody>{data.users.map(u => <tr key={u.id}><td>{u.name}</td><td>{u.email}</td><td>{u.role === 'owner' ? <span className="status-tag live">Owner</span> : <select aria-label={`Role for ${u.name}`} value={u.role} disabled={busy} onChange={e => changeRole(u.id, e.target.value)}>{u.role === 'pending' && <option value="pending" disabled>Awaiting approval</option>}<option value="customer">Customer</option><option value="manager">Manager</option><option value="editor">Editor</option></select>}</td></tr>)}</tbody></table></div><div className="role-guide"><p><strong>Manager</strong> Products, prices, stock, journal, and inbox.</p><p><strong>Editor</strong> Journal posts and publishing.</p><p><strong>Customer</strong> Public storefront and personal account.</p></div></>}
     </>}</div>{edit && <EditorDialog type={tab} item={edit} onClose={() => setEdit(null)} onSaved={async () => { setEdit(null); notify('Your changes are saved.'); await load(); if (tab === 'products') await refreshProducts(); }} />}{remove && <Dialog title="Delete this item?" onClose={() => !busy && setRemove(null)}><p className="muted">“{remove.name || remove.title}” will be removed from the store. This action cannot be undone.</p><div className="dialog-buttons"><button className="button outline" disabled={busy} onClick={() => setRemove(null)}>Keep it</button><button className="button delete-button" disabled={busy} onClick={deleteItem}>{busy ? 'Deleting…' : 'Delete item'}<Trash2 size={15} /></button></div></Dialog>}</section>;
+}
+
+function AdminOverview({ data, visibleTabs, setTab, role }) {
+  const metrics = [
+    { label: 'Live spices', value: data.activeProducts, note: `${data.products} total in catalog`, Icon: Package },
+    { label: 'Published stories', value: data.publishedPosts, note: `${data.draftPosts} unpublished`, Icon: BookOpen },
+    { label: 'Inbox messages', value: data.messages, note: 'Contact form submissions', Icon: Inbox },
+    { label: 'Newsletter readers', value: data.subscribers, note: 'Saved subscriber contacts', Icon: Mail },
+  ];
+  const attentionItems = [
+    { tab: 'products', label: 'Low-stock spices', count: data.lowStock, detail: 'Active listings with fewer than 10 units', Icon: Package },
+    { tab: 'blogs', label: 'Unpublished stories', count: data.draftPosts, detail: 'Drafts in your spice journal', Icon: BookOpen },
+    { tab: 'messages', label: 'Contact submissions', count: data.messages, detail: 'Customer notes saved in your inbox', Icon: Inbox },
+  ].filter(item => visibleTabs.some(([key]) => key === item.tab));
+  const shortcuts = visibleTabs.filter(([key]) => key !== 'overview').slice(0, 4);
+
+  return <section className="admin-overview">
+    <div className="overview-banner">
+      <div className="overview-banner-copy">
+        <p className="eyebrow">YOUR STORE AT A GLANCE</p>
+        <h2>Every detail, in its place.</h2>
+        <p>A clear snapshot of your catalog, journal, and customer connections.</p>
+      </div>
+      <div className="stat-grid overview-metrics">
+        {metrics.map(({ label, value, note, Icon }) => <div className="stat-card" key={label}>
+          <Icon size={19} strokeWidth={1.5} />
+          <strong>{value}</strong>
+          <span>{label}</span>
+          <small>{note}</small>
+        </div>)}
+      </div>
+    </div>
+    <div className="overview-lower-grid">
+      <section className="overview-panel">
+        <div className="overview-panel-heading">
+          <div><p className="eyebrow">STORE PULSE</p><h3>Needs your attention</h3></div>
+          <span className="overview-panel-mark"><Leaf size={17} /></span>
+        </div>
+        <div className="overview-attention-list">
+          {attentionItems.map(({ tab, label, count, detail, Icon }) => <button className="overview-attention-card" key={tab} onClick={() => setTab(tab)}>
+            <span className="overview-attention-icon"><Icon size={18} /></span>
+            <span className="overview-attention-copy"><strong>{label}</strong><small>{detail}</small></span>
+            <span className="overview-attention-count">{count}</span>
+            <ArrowRight className="overview-attention-arrow" size={15} />
+          </button>)}
+          {!attentionItems.length && <p className="overview-empty">No items need attention right now.</p>}
+        </div>
+      </section>
+      <section className="overview-panel">
+        <div className="overview-panel-heading">
+          <div><p className="eyebrow">QUICK ACCESS</p><h3>Common tasks</h3></div>
+          <span className="overview-panel-mark"><ArrowUpRight size={17} /></span>
+        </div>
+        <div className="overview-shortcuts">
+          {shortcuts.map(([key, label, Icon]) => <button className="overview-shortcut" key={key} onClick={() => setTab(key)}>
+            <span><Icon size={17} />{label}</span><ArrowRight size={15} />
+          </button>)}
+        </div>
+      </section>
+    </div>
+    <div className="overview-role-note"><ShieldCheck size={17} /><span>Signed in as <strong>{role}</strong>. Your dashboard shows tools available to your team role.</span></div>
+  </section>;
 }
 
 function EditorDialog({ type, item, onClose, onSaved }) {

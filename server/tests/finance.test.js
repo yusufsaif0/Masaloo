@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { randomUUID } from 'node:crypto';
 import { createApp } from '../app.js';
-import { User, Product } from '../models.js';
+import { Team, Product } from '../models.js';
 import { Sale, LedgerCustomer } from '../finance-models.js';
 import { initialProducts } from '../../shared/catalog.js';
 import { indiaToday, monthBounds } from '../../shared/sales.js';
@@ -15,7 +15,7 @@ test('sales register, udhari payments, and channel reports preserve financial to
   const name = `masaloo_test_finance_${randomUUID().replaceAll('-', '')}`;
   await mongoose.connect(`mongodb://127.0.0.1:27017/${name}`, { serverSelectionTimeoutMS: 5000 });
   process.env.JWT_SECRET = 'finance-test-secret-at-least-thirty-two-characters';
-  await Promise.all([User.init(), Product.init(), Sale.init(), LedgerCustomer.init()]);
+  await Promise.all([Team.init(), Product.init(), Sale.init(), LedgerCustomer.init()]);
   const server = createApp().listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}/api/admin/finance`;
@@ -30,8 +30,8 @@ test('sales register, udhari payments, and channel reports preserve financial to
   const shopId = uuid(), onlineId = uuid(), laterId = uuid(), openingId = uuid();
   try {
     for (const role of ['owner', 'manager', 'editor', 'customer', 'pending']) {
-      const user = await User.create({ name: role, email: `${role}@finance.test`, role, passwordHash: 'not-used-in-this-session-test' });
-      cookies[role] = `masaloo_session=${jwt.sign({}, process.env.JWT_SECRET, { subject: user.id, expiresIn: '1h' })}`;
+      const user = await Team.create({ name: role, email: `${role}@finance.test`, role: role === 'customer' ? 'pending' : role, passwordHash: 'not-used-in-this-session-test' });
+      cookies[role] = `masaloo_session=${jwt.sign({}, process.env.JWT_SECRET, { subject: user.id, audience: 'masaloo-team', expiresIn: '1h' })}`;
     }
     await Product.insertMany(initialProducts.slice(0,2));
     await t.test('only owners and managers can read or modify financial records', async () => {

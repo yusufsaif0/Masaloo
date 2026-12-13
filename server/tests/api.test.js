@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import { randomUUID } from 'node:crypto';
 import { createApp } from '../app.js';
 import { isolateTestUploads, removeTestDirectory } from '../../scripts/test-support.mjs';
-import { Product, Post, User, Message, Subscriber } from '../models.js';
+import { Product, Post, User, Team, Message, Subscriber } from '../models.js';
 import { initialProducts } from '../../shared/catalog.js';
 
 test('MongoDB accounts, role permissions, catalog writes, uploads, and customer enquiries', { timeout: 60000 }, async t => {
@@ -24,9 +24,9 @@ test('MongoDB accounts, role permissions, catalog writes, uploads, and customer 
     return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0], headers: response.headers };
   };
   try {
-    await Promise.all([User.init(), Product.init(), Post.init(), Subscriber.init()]);
+    await Promise.all([User.init(), Team.init(), Product.init(), Post.init(), Subscriber.init()]);
     const hash = await bcrypt.hash('test-password-only', 4);
-    for (const role of ['owner', 'manager', 'editor']) await User.create({ name: `Test ${role}`, email: `${role}@masaloo.test`, passwordHash: hash, role });
+    for (const role of ['owner', 'manager', 'editor']) await Team.create({ name: `Test ${role}`, email: `${role}@masaloo.test`, passwordHash: hash, role });
     const cookies = {};
     for (const role of ['owner', 'manager', 'editor']) {
       const result = await request('/auth/login', { method: 'POST', body: { email: `${role}@masaloo.test`, password: 'test-password-only' } });
@@ -43,6 +43,7 @@ test('MongoDB accounts, role permissions, catalog writes, uploads, and customer 
       cookies.customer = result.cookie;
       const user = await User.findOne({ email: 'customer@masaloo.test' }).select('+passwordHash');
       assert.notEqual(user.passwordHash, 'customer-password');
+      assert.equal(User.collection.name, 'MS_Users');
       assert.equal((await request('/auth/me', { cookie: cookies.customer })).data.user.email, 'customer@masaloo.test');
     });
     await t.test('invalid login and duplicate registrations are rejected', async () => {
@@ -81,9 +82,15 @@ test('MongoDB accounts, role permissions, catalog writes, uploads, and customer 
       const customer = await User.findOne({ email: 'customer@masaloo.test' });
       assert.equal((await request(`/admin/users/${customer.id}/role`, { method: 'PATCH', cookie: cookies.manager, body: { role: 'manager' } })).status, 403);
       assert.equal((await request(`/admin/users/${customer.id}/role`, { method: 'PATCH', cookie: cookies.owner, body: { role: 'editor' } })).status, 200);
-      const owner = await User.findOne({ role: 'owner' });
+      assert.equal(await User.exists({ email: customer.email }), null);
+      assert.equal((await Team.findOne({ email: customer.email })).role, 'editor');
+      const owner = await Team.findOne({ role: 'owner' });
       assert.equal((await request(`/admin/users/${owner.id}/role`, { method: 'PATCH', cookie: cookies.owner, body: { role: 'customer' } })).status, 400);
       assert.equal((await request(`/admin/users/${customer.id}/role`, { method: 'PATCH', cookie: cookies.owner, body: { role: 'owner' } })).status, 400);
+      assert.equal((await request('/admin/products', { cookie: cookies.customer })).status, 401);
+      assert.equal((await request(`/admin/users/${customer.id}/role`, { method: 'PATCH', cookie: cookies.owner, body: { role: 'customer' } })).status, 200);
+      assert.equal(await Team.exists({ email: customer.email }), null);
+      assert.equal((await User.findOne({ email: customer.email })).role, 'customer');
       assert.equal((await request('/admin/products', { cookie: cookies.customer })).status, 403);
     });
     await t.test('contact messages persist and newsletter signup is idempotent', async () => {

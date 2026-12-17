@@ -33,6 +33,5 @@ export const openingSchema = openingRules(openingFields.extend({ id: z.uuid() })
 export const openingUpdateSchema = openingRules(openingFields);
 export const rangeSchema = z.object({
   from: daySchema, to: daySchema, channel: z.enum(['all', 'online', 'shop']).default('all'),
-}).refine(value => value.from <= value.to, 'Start date must be before the end date.')
-  .refine(value => new Date(value.to) - new Date(value.from) <= 366 * 86400000, 'Select a date range of at most one year.');
+}).refine(value => value.from <= value.to, 'Start date must be before the end date.');
 export const pageSchema = z.coerce.number().int().min(1).max(100000).default(1);

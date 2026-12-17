@@ -9,3 +9,9 @@ export function monthBounds(month) {
 export const paymentMethods = ['cash', 'upi', 'bank', 'card', 'other'];
 export const channelName = channel => channel === 'online' ? 'Online' : 'Offline / shop';
 export const toPaise = rupees => Math.round(Number(rupees) * 100);
+// Day-to-day shop running costs, recorded as they happen and counted as expenses in profit and loss.
+export const shopExpenseCategories = [
+  ['tea', 'Tea & snacks'], ['cleaning', 'Cleaning'], ['electricity', 'Electricity & water'], ['transport', 'Transport & delivery'],
+  ['repairs', 'Repairs & maintenance'], ['stationery', 'Stationery & small items'], ['phone', 'Phone & internet'], ['other', 'Other'],
+];
+export const shopExpenseLabel = key => (shopExpenseCategories.find(([value]) => value === key) || [key, 'Other'])[1];

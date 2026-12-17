@@ -25,6 +25,9 @@ export function readConfig(env = process.env) {
   const port = Number(env.PORT || 4000);
   if (!/^\d+$/.test(String(env.PORT || 4000)) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be an integer between 1 and 65535.');
   const mongoUri = env.MONGODB_URI || '';
+  // Atlas (mongodb+srv) needs a DNS lookup first and can take several seconds to answer from some networks.
+  const mongoTimeoutMs = Number(env.MONGODB_TIMEOUT_MS || 12000);
+  if (!Number.isInteger(mongoTimeoutMs) || mongoTimeoutMs < 1000 || mongoTimeoutMs > 60000) throw new Error('MONGODB_TIMEOUT_MS must be a whole number of milliseconds between 1000 and 60000.');
   let origin = env.CLIENT_ORIGIN || 'http://127.0.0.1:5173';
   if (production) {
     if (!/^mongodb(?:\+srv)?:\/\/[^/\s]+\/[^?\s]+(?:\?[^#\s]*)?$/.test(mongoUri)) throw new Error('Production requires MONGODB_URI with an explicit database name.');
@@ -35,5 +38,5 @@ export function readConfig(env = process.env) {
     origin = url.origin;
   }
   return { production, mode, port, host: production ? '0.0.0.0' : '127.0.0.1', mongoUri, origin,
-    uploadDir: uploadDirectory(env), healthTimeoutMs: 1500, shutdownTimeoutMs: 25000 };
+    uploadDir: uploadDirectory(env), mongoTimeoutMs, healthTimeoutMs: 1500, shutdownTimeoutMs: 25000 };
 }

@@ -70,7 +70,7 @@ try {
   console.log('PASS: unavailable local MongoDB stops production startup without a listening HTTP server or sample fallback.');
 
   const duplicateName = `masaloo_test_production_${randomUUID().replaceAll('-', '')}`, duplicate = await connectTest(duplicateName);
-  await duplicate.collection('users').insertMany([{ name: 'Test A', email: 'duplicate@test.invalid', role: 'customer', passwordHash: 'fixture-only' }, { name: 'Test B', email: 'duplicate@test.invalid', role: 'customer', passwordHash: 'fixture-only' }]);
+  await duplicate.collection('MS_Users').insertMany([{ name: 'Test A', email: 'duplicate@test.invalid', role: 'customer', passwordHash: 'fixture-only' }, { name: 'Test B', email: 'duplicate@test.invalid', role: 'customer', passwordHash: 'fixture-only' }]);
   await rejectStartup({ MONGODB_URI: `mongodb://127.0.0.1:27017/${duplicateName}` }, /MongoDB initialization failed/);
   console.log('PASS: an actual unique-index failure aborts production startup.');
 

@@ -12,6 +12,9 @@ import { WholesaleBuyer, WholesaleProduct, WholesaleEnquiry } from './wholesale-
 import { initialProducts, initialPosts } from '../shared/catalog.js';
 import { seedWholesaleCatalog } from './wholesale-import.js';
 import { createShutdown, installShutdownHandlers } from './shutdown.js';
+import { StockItem, StockMovement } from './inventory-models.js';
+import { ensureLinkedItems, recoverPendingMovements } from './inventory-stock.js';
+import { recoverBillStock } from './operations-router.js';
 
 export async function validateProductionFiles(config, { assetRoot = root } = {}) {
   if (!config.production) return;
@@ -39,11 +42,15 @@ async function seedCatalog(config) {
     if (await Post.countDocuments() === 0) await Post.insertMany(initialPosts);
     await Setup.create({ id: 'sample-catalog-v1', completedAt: new Date() });
   }
+  // Inventory: finish or undo any stock entry interrupted by a restart, then link every product to a stock item.
+  await recoverPendingMovements();
+  await ensureLinkedItems();
+  await recoverBillStock({ storage: createImageStorage(config.uploadDir) });
 }
 
 export async function initializeDatabase(config, {
   driver = mongoose,
-  initializeIndexes = () => Promise.all([Product, Post, User, Team, Message, Subscriber, Setup, LedgerCustomer, Sale, WholesaleBuyer, WholesaleProduct, WholesaleEnquiry, BusinessContact, ExpenseRecord].map(model => model.init())),
+  initializeIndexes = () => Promise.all([Product, Post, User, Team, Message, Subscriber, Setup, LedgerCustomer, Sale, WholesaleBuyer, WholesaleProduct, WholesaleEnquiry, BusinessContact, ExpenseRecord, StockItem, StockMovement].map(model => model.init())),
   seed = () => seedCatalog(config),
 } = {}) {
   if (!config.mongoUri) {
@@ -51,7 +58,8 @@ export async function initializeDatabase(config, {
     return false;
   }
   try {
-    await driver.connect(config.mongoUri, { serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000 });
+    const timeout = config.mongoTimeoutMs || 12000;
+    await driver.connect(config.mongoUri, { serverSelectionTimeoutMS: timeout, connectTimeoutMS: timeout });
     await initializeIndexes(); await seed(); return true;
   } catch {
     await driver.disconnect().catch(() => {});

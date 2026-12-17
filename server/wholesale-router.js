@@ -11,6 +11,7 @@ import { refreshWholesaleSource, sourceCategoryUrl } from './wholesale-import.js
 import { escapedRegex } from './finance-reports.js';
 import { indiaToday, toPaise } from '../shared/sales.js';
 import { limiterIdentity } from './rate-limit.js';
+import { archiveLinkedItem, syncEditedStock } from './inventory-stock.js';
 
 const publicBuyer = buyer => ({ id: buyer.id || String(buyer._id), username: buyer.username, active: buyer.active, createdAt: buyer.createdAt });
 const cookies = () => ({ httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 7 * 86400000 });
@@ -122,17 +123,21 @@ export function wholesaleAdminRouter({ storage } = {}) {
   router.get('/products', async (req, res) => res.json({ products: await WholesaleProduct.find().sort({ name: 1 }).lean() }));
   router.post('/products', async (req, res) => {
     const data = wholesaleProductSchema.parse(req.body);
-    res.status(201).json({ product: await WholesaleProduct.create({ id: `ws-${randomUUID()}`, ...productUpdate(data) }) });
+    const product = await WholesaleProduct.create({ id: `ws-${randomUUID()}`, ...productUpdate(data) });
+    await syncEditedStock({ wholesale: product.toObject(), userId: req.user._id, requestId: randomUUID() });
+    res.status(201).json({ product });
   });
   router.put('/products/:id', async (req, res) => {
     const data = wholesaleProductSchema.parse(req.body);
     const product = await WholesaleProduct.findOneAndUpdate({ id: readId(req) }, { $set: productUpdate(data) }, { new: true, runValidators: true });
     if (!product) fail(404, 'Wholesale product not found.');
-    res.json({ product });
+    await syncEditedStock({ wholesale: product.toObject(), userId: req.user._id, requestId: randomUUID() });
+    res.json({ product: await WholesaleProduct.findOne({ id: product.id }).lean() });
   });
   router.delete('/products/:id', async (req, res) => {
     const product = await WholesaleProduct.findOneAndDelete({ id: readId(req) });
     if (!product) fail(404, 'Wholesale product not found.');
+    await archiveLinkedItem({ wholesaleProductId: product.id });
     res.json({ ok: true });
   });
   router.post('/import', importLimit, async (req, res) => {

@@ -16,6 +16,8 @@ import { registerSchema, adminRegisterSchema, loginSchema, productSchema, postSc
 import { financeRouter } from './finance-router.js';
 import { operationsRouter } from './operations-router.js';
 import { wholesalePublicRouter, wholesaleAdminRouter } from './wholesale-router.js';
+import { inventoryRouter } from './inventory-router.js';
+import { archiveLinkedItem, syncEditedStock } from './inventory-stock.js';
 import { readConfig, root } from './config.js';
 import { createImageStorage, ImageError } from './image-storage.js';
 import { createHealthHandler } from './health.js';
@@ -158,6 +160,7 @@ export function createApp({ config = readConfig(), storage = createImageStorage(
   app.use('/api/admin/finance', allow('owner', 'manager'), financeRouter());
   app.use('/api/admin/operations', allow('owner', 'manager'), operationsRouter({ storage }));
   app.use('/api/admin/wholesale', allow('owner', 'manager'), wholesaleAdminRouter({ storage }));
+  app.use('/api/admin/inventory', allow('owner', 'manager'), inventoryRouter());
   app.get('/api/admin/overview', async (req, res) => {
     const [products, activeProducts, lowStock, posts, publishedPosts, draftPosts, messages, subscribers] = await Promise.all([
       Product.countDocuments(),
@@ -175,16 +178,19 @@ export function createApp({ config = readConfig(), storage = createImageStorage(
   app.post('/api/admin/products', allow('owner', 'manager'), async (req, res) => {
     const data = productSchema.parse(req.body);
     const product = await Product.create({ ...data, id: `${data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${randomUUID().slice(0, 8)}` });
+    await syncEditedStock({ product: product.toObject(), userId: req.user._id, requestId: randomUUID() });
     res.status(201).json({ product });
   });
   app.put('/api/admin/products/:id', allow('owner', 'manager'), async (req, res) => {
     const product = await Product.findOneAndUpdate({ id: req.params.id }, { $set: productSchema.parse(req.body) }, { new: true, runValidators: true });
     if (!product) return res.status(404).json({ error: 'Product not found.' });
+    await syncEditedStock({ product: product.toObject(), userId: req.user._id, requestId: randomUUID() });
     res.json({ product });
   });
   app.delete('/api/admin/products/:id', allow('owner', 'manager'), async (req, res) => {
     const product = await Product.findOneAndDelete({ id: req.params.id });
     if (!product) return res.status(404).json({ error: 'Product not found.' });
+    await archiveLinkedItem({ productId: product.id });
     res.json({ ok: true });
   });
   app.post('/api/admin/upload', upload.single('image'), async (req, res) => {
@@ -274,7 +280,7 @@ export function createApp({ config = readConfig(), storage = createImageStorage(
   }
   app.use((err, req, res, next) => {
     if (err instanceof ImageError) return res.status(err.status).json({ error: err.message });
-    if (err.name === 'Error' && err.status >= 400 && err.status < 600) return res.status(err.status).json({ error: err.message });
+    if (err.name === 'Error' && err.status >= 400 && err.status < 600) return res.status(err.status).json({ error: err.message, ...(err.details ? { details: err.details } : {}) });
     if (err instanceof z.ZodError) return res.status(400).json({ error: err.issues.map(i => `${i.path.join('.') || 'Value'}: ${i.message}`).join(' ') });
     if (err.code === 11000) return res.status(409).json({ error: 'An account with this email already exists.' });
     if (err instanceof multer.MulterError) return res.status(400).json({ error: 'Upload one image up to 5 MB.' });

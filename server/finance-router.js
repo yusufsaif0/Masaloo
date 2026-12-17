@@ -56,11 +56,11 @@ async function writeEdit(existing, set, unset) {
   }
 }
 
-// Month-by-month sales, udhari and expenses. Bills count by bill date; salary and rent by the month they are for.
+// Month-by-month sales, udhari and expenses. Bills and shop expenses count by their date; salary and rent by the month they are for.
 const shiftMonth = (month, by) => { const [y, m] = month.split('-').map(Number), d = new Date(Date.UTC(y, m - 1 + by, 1)); return d.toISOString().slice(0, 7); };
-const expenseMatch = (from, to) => ({ status: 'active', $or: [{ kind: 'bill', date: { $gte: from, $lte: to } }, { kind: { $in: ['salary', 'rent'] }, period: { $gte: from.slice(0, 7), $lte: to.slice(0, 7) } }] });
+const expenseMatch = (from, to) => ({ status: 'active', $or: [{ kind: { $in: ['bill', 'expense'] }, date: { $gte: from, $lte: to } }, { kind: { $in: ['salary', 'rent'] }, period: { $gte: from.slice(0, 7), $lte: to.slice(0, 7) } }] });
 async function monthlyRows(from, to, start) {
-  const expenseMonth = { $cond: [{ $eq: ['$kind', 'bill'] }, { $substrCP: ['$date', 0, 7] }, '$period'] };
+  const expenseMonth = { $cond: [{ $in: ['$kind', ['bill', 'expense']] }, { $substrCP: ['$date', 0, 7] }, '$period'] };
   const [sales, costs] = await Promise.all([
     Sale.aggregate([{ $match: billMatch(from, to, 'all') }, { $group: { _id: { $substrCP: ['$date', 0, 7] }, salesPaise: { $sum: '$totalPaise' }, udhariPaise: { $sum: dueExpression } } }]),
     ExpenseRecord.aggregate([{ $match: expenseMatch(from, to) }, { $group: { _id: { month: expenseMonth, kind: '$kind' }, totalPaise: { $sum: '$totalPaise' } } }]),
@@ -71,8 +71,8 @@ async function monthlyRows(from, to, start) {
   const rows = [];
   for (let month = first > fromMonth ? first : fromMonth; month <= toMonth && rows.length < 240; month = shiftMonth(month, 1)) {
     const sale = sales.find(row => row._id === month) || {}, cost = kind => costs.find(row => row._id.month === month && row._id.kind === kind)?.totalPaise || 0;
-    const row = { month, salesPaise: sale.salesPaise || 0, udhariPaise: sale.udhariPaise || 0, billPaise: cost('bill'), salaryPaise: cost('salary'), rentPaise: cost('rent') };
-    row.expensePaise = row.billPaise + row.salaryPaise + row.rentPaise; row.profitPaise = row.salesPaise - row.expensePaise;
+    const row = { month, salesPaise: sale.salesPaise || 0, udhariPaise: sale.udhariPaise || 0, billPaise: cost('bill'), salaryPaise: cost('salary'), rentPaise: cost('rent'), shopPaise: cost('expense') };
+    row.expensePaise = row.billPaise + row.salaryPaise + row.rentPaise + row.shopPaise; row.profitPaise = row.salesPaise - row.expensePaise;
     rows.push(row);
   }
   return rows;
@@ -304,7 +304,7 @@ export function financeRouter() {
         overduePaise: { $sum: { $cond: [{ $and: [{ $gt: [dueExpression, 0] }, { $gt: ['$dueDate', ''] }, { $lt: ['$dueDate', today] }] }, dueExpression, 0] } },
         openingPaise: { $sum: { $cond: [{ $eq: ['$kind', 'opening_balance'] }, dueExpression, 0] } }, customers: { $addToSet: { $cond: [{ $gt: [dueExpression, 0] }, '$customerId', '$$REMOVE'] } } } }]),
       Sale.aggregate([{ $match: { status: 'completed', 'payments.date': { $gte: from, $lte: to } } }, { $unwind: '$payments' }, { $match: { 'payments.kind': 'repayment', 'payments.date': { $gte: from, $lte: to } } }, { $group: { _id: null, paise: { $sum: '$payments.amountPaise' } } }]),
-      ExpenseRecord.aggregate([{ $match: expenseMatch(from, to) }, { $group: { _id: '$kind', totalPaise: { $sum: '$totalPaise' }, paidPaise: { $sum: '$paidPaise' }, count: { $sum: 1 } } }]),
+      ExpenseRecord.aggregate([{ $match: expenseMatch(from, to) }, { $group: { _id: '$kind', totalPaise: { $sum: '$totalPaise' }, paidPaise: { $sum: '$paidPaise' }, stockPaise: { $sum: { $ifNull: ['$stockValuePaise', 0] } }, count: { $sum: 1 } } }]),
       ExpenseRecord.aggregate([{ $match: { status: 'active', 'payments.date': { $gte: from, $lte: to } } }, { $unwind: '$payments' }, { $match: { 'payments.date': { $gte: from, $lte: to } } }, { $group: { _id: null, paise: { $sum: '$payments.amountPaise' } } }]),
       monthlyRows(from, to),
       monthlyRows(`${trendFrom}-01`, monthBounds(toMonth).to, trendFrom),
@@ -315,11 +315,11 @@ export function financeRouter() {
       ExpenseRecord.aggregate([{ $match: { status: 'active', $expr: { $lt: ['$paidPaise', '$totalPaise'] } } }, { $group: { _id: null, outstandingPaise: { $sum: { $subtract: ['$totalPaise', '$paidPaise'] } }, overduePaise: { $sum: { $cond: [{ $lt: ['$dueDate', today] }, { $subtract: ['$totalPaise', '$paidPaise'] }, 0] } } } }]),
       Product.find({ active: true, stock: { $lt: 10 } }).sort({ stock: 1, name: 1 }).limit(6).select('id name weight stock').lean(),
     ]);
-    const kinds = Object.fromEntries(['bill', 'salary', 'rent'].map(kind => {
-      const row = expenses.find(item => item._id === kind) || { totalPaise: 0, paidPaise: 0, count: 0 };
-      return [kind, { totalPaise: row.totalPaise, paidPaise: row.paidPaise, outstandingPaise: row.totalPaise - row.paidPaise, count: row.count }];
+    const kinds = Object.fromEntries(['bill', 'salary', 'rent', 'expense'].map(kind => {
+      const row = expenses.find(item => item._id === kind) || { totalPaise: 0, paidPaise: 0, stockPaise: 0, count: 0 };
+      return [kind, { totalPaise: row.totalPaise, paidPaise: row.paidPaise, outstandingPaise: row.totalPaise - row.paidPaise, stockPaise: row.stockPaise || 0, count: row.count }];
     }));
-    const expensePaise = kinds.bill.totalPaise + kinds.salary.totalPaise + kinds.rent.totalPaise;
+    const expensePaise = kinds.bill.totalPaise + kinds.salary.totalPaise + kinds.rent.totalPaise + kinds.expense.totalPaise;
     const balance = udhari[0] || { outstandingPaise: 0, overduePaise: 0, openingPaise: 0, customers: [] };
     res.json({ from, to, sales, expenses: kinds, expensePaise, profitPaise: sales.totalPaise - expensePaise,
       paidOutPaise: paidOut[0]?.paise || 0, cashFlowPaise: sales.collectedPaise - (paidOut[0]?.paise || 0), repaymentsPaise: repaid[0]?.paise || 0,

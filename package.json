@@ -19,6 +19,7 @@
     "test:production": "node scripts/check-production.mjs",
     "test:operations": "node scripts/check-operations-browser.mjs",
     "test:dashboard": "node scripts/check-dashboard-browser.mjs",
+    "test:inventory": "node scripts/check-inventory-browser.mjs",
     "scrape:wholesale": "node scripts/scrape-wholesale.mjs",
     "setup:local": "node scripts/prepare-local.mjs"
   },

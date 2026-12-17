@@ -122,6 +122,40 @@ OCR runs locally on the server using bundled Hindi and English models under `dat
 
 After building, run `npm run test:operations` for the isolated browser check, covering contacts, salary/rent payments, real image reading, editing before save, private image access and mobile layouts. `npm test` includes the API, actual OCR, Hindi parsing, duplicate submission, concurrent-payment and role checks. Both use generated local test databases and temporary uploads.
 
+## Inventory
+
+Owners and managers have an **Inventory** tab in the admin. It is built for phones first: cards instead of tables, large buttons, and an action bar pinned to the bottom of the screen.
+
+- **Item types:** raw spice (stored in grams, shown in kg), packaging (pieces) and packed goods (packs). Each retail product is linked to a packed-goods item, and each wholesale spice to a raw-spice item. Stock entered in Inventory updates the shop stock and wholesale kg automatically.
+- **Stock in:** record what arrived from a supplier: supplier, items with quantity and rate, transport or other charges, and whether it was paid in full, part paid or on credit. A bill photo is optional. Stock goes up immediately at the price paid, and the purchase is saved as a bill under **Bills & receipts**, where later payments to the supplier are recorded. A scanned bill in Bills & receipts can also be marked as stock, with its items received.
+- **Cancelling or deleting a stock bill** takes its items back out of stock at their purchase value. This is refused while part of that stock has already been used or sold.
+- **Add / remove:** add or remove stock with a reason (damaged, sample/free, customer return, correction, other). Removed stock leaves at its average cost and counts as a loss.
+- **Count stock:** type what is on the shelf for each item. Only figures that differ are saved, each as a correction with who and when.
+- **Cost:** each item keeps a moving-average cost, in integer paise. Opening stock that existed before inventory started has no cost, and the screen asks you to **Set cost** for it.
+- **History:** every change is a permanent entry showing the quantity before and after, its value, the person and the date.
+
+On first start with a database, every existing product and wholesale spice gets a stock item, with its current stock as opening stock. A stock figure changed in the Products or Wholesale editor is recorded in Inventory as a correction. Stock cannot go below zero, a repeated save does not apply twice, and an entry interrupted by a restart is completed or undone on the next startup. MongoDB transactions are not required.
+
+Recording a sale does not change stock yet. Purchase bills, including their stock, still count in full as expenses in profit/loss. The overview shows how much of each period's bills went into stock. Automatic stock deduction for sales, production (grinding and packing) and inventory-based profit (cost of goods sold instead of purchases) are the next phases, and the profit change arrives together with cost of goods sold.
+
+## Supplier dues
+
+**Supplier dues** shows what is still owed to each vendor: total bought, paid so far, still to pay and overdue. It is built from purchase bills, including stock bought part paid or on credit. A supplier is the linked business contact, or otherwise the payee name, with case ignored. The Inventory home shows the total owed, and tapping it opens this page.
+
+Open a supplier to see their bills and every payment made. **Pay supplier** accepts any amount up to what is owed. The amount clears the bills with the earliest due dates first, and the form shows which bills it will clear before saving. The payment is saved on each bill it touches, so Bills & receipts and the dashboard's payables stay in step. A single bill can still be paid directly from Bills & receipts. Saving the same payment twice does not pay twice. A payment cannot exceed what is owed or be dated before the bills it pays.
+
+## Shop expenses
+
+**Shop expenses** records day-to-day running costs as they happen: tea & snacks, cleaning, electricity & water, transport & delivery, repairs & maintenance, stationery & small items, phone & internet, and other. Pick a category, type the amount and save. The category stays selected for the next entry. Payee and note are optional. Each entry is treated as paid on the spot (cash, UPI, bank, card or other).
+
+The page shows today's spending, the total for the chosen dates, a breakdown by category and a day-by-day list. Owners can delete entries; owners and managers can edit them. Shop expenses count by their date as expenses in the dashboard's profit / loss: the **Shop expenses** card, the **Shop** column of the month-by-month table, total expenses and profit.
+
+## Date filters
+
+Overview, Daily sales, Top products, Bills & receipts, Shop expenses and Salary & rent share one date-range picker: Today, Yesterday, Last 7 Days, Last 30 Days, This Month, Last Month, Lifetime and Custom Range. Every page opens on the **last 30 days**. Bills filter by bill date; salary and rent by the months they are for. Monthly sales keeps its month selector, because it reports one month and its year. Date ranges are no longer limited to one year.
+
+Run `npm test` for the inventory API checks, and `npm run test:inventory` (after building) for the phone-sized browser flow. Screenshots are saved in `artifacts/`.
+
 ## Wholesale marketplace
 
 **Wholesale** appears immediately after **Shop** in the main navigation. Its accounts, catalog, prices, and bag are separate from the retail shop and admin accounts.

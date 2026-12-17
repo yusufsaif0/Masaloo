@@ -25,6 +25,8 @@ try {
   await context.addCookies([{ name: 'masaloo_session', value: jwt.sign({}, process.env.JWT_SECRET, { subject: owner.id, audience: 'masaloo-team', expiresIn: '1h' }), url: base, httpOnly: true, sameSite: 'Strict' }]);
   page = await context.newPage(); const errors = []; page.on('pageerror', error => errors.push(error.message));
   const tab = label => page.getByRole('navigation', { name: 'Admin navigation' }).getByRole('button', { name: label, exact: true });
+  // These records are dated 2025; the pages open on the last 30 days, so show all dates.
+  const lifetime = async () => { await page.getByRole('button', { name: /^(Bill date|Salary \/ rent month):/ }).click(); await page.getByRole('option', { name: 'Lifetime', exact: true }).click(); };
   await mkdir('artifacts', { recursive: true });
   await page.goto(base + '/admin');
   await tab('Business contacts').click();
@@ -50,6 +52,7 @@ try {
   console.log('PASS: business contact creation, hotel details, editing, archive filter, and persistence.');
 
   await tab('Salary & rent').click();
+  await lifetime();
   await page.getByRole('button', { name: 'Add salary', exact: true }).click();
   dialog = page.getByRole('dialog', { name: 'Record employee salary' });
   await dialog.getByLabel('Employee name', { exact: true }).fill('Salary Test Employee');
@@ -84,6 +87,7 @@ try {
   console.log('PASS: salary/rent records, due-date status, partial bank payment, history, and exact saved amounts.');
 
   await tab('Bills & receipts').click();
+  await lifetime();
   await page.getByRole('button', { name: 'Upload bill', exact: true }).click();
   dialog = page.getByRole('dialog', { name: 'Review bill before saving' });
   const image = await billImage();
@@ -114,7 +118,7 @@ try {
   const privateImage = await context.request.get(base + imageUrl); assert.equal(privateImage.status(), 200);
   const visitor = await browser.newContext(); assert.equal((await visitor.request.get(base + imageUrl)).status(), 401); await visitor.close();
   await dialog.getByRole('button', { name: 'Close dialog', exact: true }).click();
-  await page.reload(); await page.getByRole('button', { name: 'Open admin menu' }).click(); await tab('Bills & receipts').click();
+  await page.reload(); await page.getByRole('button', { name: 'Open admin menu' }).click(); await tab('Bills & receipts').click(); await lifetime();
   await page.getByRole('row').filter({ hasText: 'EDITED-BILL-17' }).waitFor();
   await page.screenshot({ path: 'artifacts/operations-bills-mobile.png', fullPage: true });
   assert.equal(await Sale.countDocuments(), 0);

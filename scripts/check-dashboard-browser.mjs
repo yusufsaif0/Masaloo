@@ -58,6 +58,7 @@ try {
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const tab = name => page.getByRole('navigation', { name: 'Admin navigation' }).getByRole('button', { name, exact: true });
+  const pickRange = async name => { await page.getByRole('button', { name: /^Date range:/ }).click(); await page.getByRole('option', { name, exact: true }).click(); };
   await mkdir('artifacts', { recursive: true });
 
   await page.goto(`${base}/admin`);
@@ -69,7 +70,18 @@ try {
   assert.equal(await page.getByRole('link', { name: 'Send WhatsApp reminder to Hotel Saffron' }).count(), 0);
   await page.getByText('Out of stock', { exact: true }).waitFor();
   await page.getByText('Overdue since', { exact: false }).first().waitFor();
-  await page.getByRole('button', { name: 'This year', exact: true }).click();
+  // Every dated page opens on the last 30 days; the picker offers ready ranges and a custom one.
+  await page.getByRole('button', { name: /^Date range: .*\(Last 30 Days\)$/ }).waitFor();
+  await page.getByRole('button', { name: /^Date range:/ }).click();
+  for (const option of ['Today', 'Yesterday', 'Last 7 Days', 'Last 30 Days', 'This Month', 'Last Month', 'Lifetime', 'Custom Range']) await page.getByRole('option', { name: option, exact: true }).waitFor();
+  assert.equal(await page.getByRole('option', { name: 'Last 30 Days', exact: true }).getAttribute('aria-selected'), 'true');
+  await page.getByRole('option', { name: 'Custom Range', exact: true }).click();
+  await page.getByLabel('From date').fill(`${monthsAgo(2)}-01`);
+  await page.getByLabel('To date').fill(today);
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.getByRole('button', { name: /^Date range: .* - / }).waitFor();
+  await pickRange('Lifetime');
+  await page.getByRole('button', { name: 'Date range: All dates (Lifetime)' }).waitFor();
   await page.getByText('Profit ·', { exact: false }).or(page.getByText('Loss ·', { exact: false })).first().waitFor();
   await page.screenshot({ path: 'artifacts/dashboard-desktop.png', fullPage: true });
   console.log('PASS: overview shows profit/loss, 12-month chart, customers to collect from with WhatsApp reminders, payments due, low stock and top products.');
@@ -95,7 +107,7 @@ try {
   console.log('PASS: udhari and bill CSV exports, newsletter subscriber list and removal.');
 
   await tab('Daily sales').click();
-  await page.getByRole('button', { name: 'This month', exact: true }).click();
+  await pickRange('This Month');
   await page.getByRole('button', { name: /^View sale / }).first().click();
   const popup = page.waitForEvent('popup');
   await page.evaluate(() => { window.__print = window.open; window.open = (...args) => { const w = window.__print(...args); w.print = () => {}; return w; }; });

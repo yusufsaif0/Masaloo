@@ -116,3 +116,7 @@
 @media(prefers-reduced-motion:reduce){
   .admin-sidebar{transition:none}
 }
+.message-sender{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.message-sender .icon-button{margin-left:auto}
+.admin-overview{grid-template-columns:minmax(0,1fr)}
+.admin-caption-row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}

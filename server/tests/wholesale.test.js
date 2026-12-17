@@ -7,7 +7,7 @@ import bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createApp } from '../app.js';
-import { Team, Product } from '../models.js';
+import { Team, Product, User, Message, Subscriber } from '../models.js';
 import { WholesaleBuyer, WholesaleProduct, WholesaleEnquiry } from '../wholesale-models.js';
 import { readSourceProducts, sourceProductData, upsertWholesaleImports } from '../wholesale-import.js';
 import { initialProducts } from '../../shared/catalog.js';
@@ -118,6 +118,32 @@ test('wholesale accounts, protected prices, enquiries, and admin management', {t
       await request(`/admin/wholesale/buyers/${buyer.id}`,{role:'owner',method:'PATCH',body:{active:true}});
       const logout=await request('/wholesale/auth/logout',{method:'POST',cookie:otherCookie});
       assert.equal(logout.status,200);assert.match(logout.headers.get('set-cookie'),/masaloo_wholesale_session=;/);assert.doesNotMatch(logout.headers.get('set-cookie'),/masaloo_session=/);
+    });
+    await t.test('team can delete enquiries and buyers; deleted buyers lose their session',async()=>{
+      assert.equal((await request(`/admin/wholesale/enquiries/${enquiryId}`,{role:'editor',method:'DELETE'})).status,403);
+      assert.equal((await request(`/admin/wholesale/enquiries/${enquiryId}`,{role:'manager',method:'DELETE'})).status,200);
+      assert.equal(await WholesaleEnquiry.countDocuments({id:enquiryId}),0);
+      const buyer=await WholesaleBuyer.findOne({username:'bulk.shop'});
+      assert.equal((await request(`/admin/wholesale/buyers/${buyer.id}`,{role:'manager',method:'DELETE'})).status,200);
+      assert.equal((await request('/wholesale/products',{cookie:buyerCookie})).status,401);
+      assert.equal((await request(`/admin/wholesale/buyers/${buyer.id}`,{role:'manager',method:'DELETE'})).status,404);
+    });
+    await t.test('inbox messages and non-owner accounts can be deleted by the right roles only',async()=>{
+      const message=await Message.create({name:'Visitor',email:'visitor@example.com',subject:'Hello',message:'Hi'});
+      assert.equal((await request(`/admin/messages/${message.id}`,{role:'editor',method:'DELETE'})).status,403);
+      assert.equal((await request(`/admin/messages/${message.id}`,{role:'manager',method:'DELETE'})).status,200);
+      assert.equal(await Message.countDocuments(),0);
+      const subscriber=await Subscriber.create({email:'reader@example.com'});
+      assert.equal((await request('/admin/subscribers',{role:'editor'})).status,403);
+      assert.equal((await request('/admin/subscribers',{role:'manager'})).data.subscribers.length,1);
+      assert.equal((await request(`/admin/subscribers/${subscriber.id}`,{role:'manager',method:'DELETE'})).status,200);
+      assert.equal(await Subscriber.countDocuments(),0);
+      const pending=await Team.findOne({email:'pending@wholesale.test'}),customer=await User.create({name:'Shopper',email:'shopper@wholesale.test',passwordHash:'x'});
+      assert.equal((await request(`/admin/users/${pending.id}`,{role:'manager',method:'DELETE'})).status,403);
+      assert.equal((await request(`/admin/users/${ownerId}`,{role:'owner',method:'DELETE'})).status,400);
+      assert.equal((await request(`/admin/users/${pending.id}`,{role:'owner',method:'DELETE'})).status,200);
+      assert.equal((await request(`/admin/users/${customer.id}`,{role:'owner',method:'DELETE'})).status,200);
+      assert.equal(await Team.countDocuments({email:'pending@wholesale.test'}),0);assert.equal(await User.countDocuments({email:'shopper@wholesale.test'}),0);
     });
   }finally{
     await removeTestDirectory(uploadDirectory);

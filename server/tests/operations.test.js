@@ -146,6 +146,24 @@ test('private reviewed bills, salary/rent payments, and business contacts', { ti
       assert.equal((await request('/records/' + billId)).data.record.payeeName, 'Reviewed supplier');
       assert.equal(await Sale.countDocuments(), 0);
     });
+    await t.test('records can be edited without losing payments, and owners can delete records, images and contacts', async () => {
+      const salary = { title: 'Employee salary', payeeName: 'Employee One', period: '2025-01', date: '2025-01-01', dueDate: '2025-01-10', total: 1000, reviewed: true };
+      assert.equal((await request(`/records/${salaryId}`, { method: 'PUT', body: salary })).status, 400);
+      assert.equal((await request(`/records/${salaryId}`, { method: 'PUT', body: { ...salary, total: 6000, reviewed: false } })).status, 400);
+      const edited = await request(`/records/${salaryId}`, { method: 'PUT', role: 'manager', body: { ...salary, total: 6000, payeeName: 'Employee 1', date: '2025-01-02' } });
+      assert.equal(edited.status, 200, JSON.stringify(edited.data));
+      assert.equal(edited.data.record.totalPaise, 600000); assert.equal(edited.data.record.paidPaise, 200000);
+      assert.equal(edited.data.record.payments[0].date, '2025-01-02'); assert.equal(edited.data.record.dueDate, '2025-01-10');
+      assert.equal((await request(`/records/${rentId}`, { method: 'PUT', body: { ...salary, payeeName: 'Landlord', title: 'Main shop', total: 1000, date: '2025-01-03' } })).status, 400);
+      const file = (await ExpenseRecord.findOne({ id: billId })).imageName;
+      assert.equal((await request(`/records/${billId}`, { method: 'DELETE', role: 'manager' })).status, 403);
+      assert.equal((await request(`/records/${billId}`, { method: 'DELETE' })).status, 200);
+      assert.equal((await request(`/records/${billId}`)).status, 404);
+      assert.equal((await readdir(directory + '/private-bills')).includes(file), false);
+      assert.equal((await request('/contacts/' + supplierId, { method: 'DELETE', role: 'manager' })).status, 200);
+      assert.equal(await BusinessContact.countDocuments({ id: supplierId }), 0);
+      assert.equal((await request('/contacts/' + supplierId, { method: 'DELETE' })).status, 404);
+    });
   } finally {
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
     if (!mongoose.connection.name.startsWith('masaloo_test_operations_')) throw Error('Refusing cleanup of a non-test database.');

@@ -207,6 +207,29 @@ export function createApp({ config = readConfig(), storage = createImageStorage(
     res.json({ ok: true });
   });
   app.get('/api/admin/messages', allow('owner', 'manager'), async (req, res) => res.json({ messages: await Message.find().sort({ createdAt: -1 }).limit(200).lean() }));
+  app.delete('/api/admin/messages/:id', allow('owner', 'manager'), async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid message.' });
+    const message = await Message.findByIdAndDelete(req.params.id);
+    if (!message) return res.status(404).json({ error: 'Message not found.' });
+    res.json({ ok: true });
+  });
+  app.get('/api/admin/subscribers', allow('owner', 'manager'), async (req, res) => res.json({ subscribers: await Subscriber.find().sort({ createdAt: -1 }).limit(5000).lean() }));
+  app.delete('/api/admin/subscribers/:id', allow('owner', 'manager'), async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid subscriber.' });
+    const subscriber = await Subscriber.findByIdAndDelete(req.params.id);
+    if (!subscriber) return res.status(404).json({ error: 'Subscriber not found.' });
+    res.json({ ok: true });
+  });
+  app.delete('/api/admin/users/:id', allow('owner'), async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid account.' });
+    if (String(req.user._id) === req.params.id) return res.status(400).json({ error: 'You cannot delete your own account.' });
+    const [teamUser, customer] = await Promise.all([Team.findById(req.params.id), User.findById(req.params.id)]);
+    const current = teamUser || customer;
+    if (!current) return res.status(404).json({ error: 'Account not found.' });
+    if (current.role === 'owner') return res.status(400).json({ error: 'Owner accounts cannot be deleted here.' });
+    await (teamUser ? Team : User).deleteOne({ _id: current._id, role: { $ne: 'owner' } });
+    res.json({ ok: true });
+  });
   app.get('/api/admin/users', allow('owner'), async (req, res) => {
     const [team, customers] = await Promise.all([Team.find(), User.find()]);
     res.json({ users: [...team, ...customers].sort((a, b) => b.createdAt - a.createdAt).map(publicUser) });

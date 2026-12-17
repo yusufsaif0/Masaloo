@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, RefreshCw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { api, money } from './api';
+import { Dialog } from './components';
 import { indiaToday, monthBounds } from '../shared/sales';
 
 export const cash = paise => money((paise || 0) / 100);
@@ -51,6 +52,18 @@ export function Pager({ data, onChange }) {
 export function PaymentStatus({ sale }) {
   const status = sale.status === 'cancelled' ? 'Cancelled' : sale.paidPaise === sale.totalPaise ? 'Paid' : sale.paidPaise > 0 ? 'Part paid' : 'Udhari';
   return <span className={`finance-status ${status === 'Paid' ? 'paid' : status === 'Cancelled' ? 'cancelled' : 'due'}`}>{status}</span>;
+}
+export function ConfirmDelete({ title = 'Delete this record?', message, label = 'Delete', onConfirm, onClose }) {
+  const [state, setState] = useState({ busy: false, error: '' });
+  async function confirm() {
+    setState({ busy: true, error: '' });
+    try { await onConfirm(); }
+    catch (e) { setState({ busy: false, error: e.message }); }
+  }
+  return <Dialog title={title} onClose={() => !state.busy && onClose()}><p className="muted">{message}</p><p className="finance-note">This action cannot be undone.</p>{state.error && <p className="form-error" role="alert">{state.error}</p>}<div className="dialog-buttons"><button className="button outline" disabled={state.busy} onClick={onClose}>Keep it</button><button className="button delete-button" disabled={state.busy} onClick={confirm}>{state.busy ? 'Deleting…' : label}<Trash2 size={15} /></button></div></Dialog>;
+}
+export function RowActions({ name, onEdit, onDelete, children }) {
+  return <div className="table-actions">{children}{onEdit && <button className="icon-button" aria-label={`Edit ${name}`} title="Edit" onClick={onEdit}><Pencil size={15} /></button>}{onDelete && <button className="icon-button danger" aria-label={`Delete ${name}`} title="Delete" onClick={onDelete}><Trash2 size={15} /></button>}</div>;
 }
 export function ExportButton({ filename, headings, rows, label = 'Export CSV', disabled = false }) {
   function download() {

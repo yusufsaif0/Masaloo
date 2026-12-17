@@ -15,16 +15,22 @@ export const customerSchema = z.object({
   email: z.union([emailSchema, z.literal('')]).default(''), address: optionalText(400), notes: optionalText(1500),
 });
 export const createCustomerSchema = customerSchema.extend({ id: z.uuid() });
-export const saleSchema = z.object({
-  id: z.uuid(), date: pastDay, channel: z.enum(['online', 'shop']), customerId: z.uuid().optional(),
+const saleFields = z.object({
+  date: pastDay, channel: z.enum(['online', 'shop']), customerId: z.uuid().optional(),
   customerName: optionalText(100), externalReference: optionalText(100), notes: optionalText(2000),
   items: z.array(z.object({ productId: z.string().min(1).max(200), quantity: z.coerce.number().int().min(1).max(10000), unitPrice: amount.refine(value => value > 0, 'Price must be greater than zero.') })).min(1).max(50),
   amountPaid: amount.default(0), paymentMethod: z.enum(paymentMethods).default('cash'), dueDate: daySchema.optional(),
-}).refine(value => !value.dueDate || value.dueDate >= value.date, { path: ['dueDate'], message: 'Due date must be on or after the sale date.' })
+});
+const saleRules = schema => schema.refine(value => !value.dueDate || value.dueDate >= value.date, { path: ['dueDate'], message: 'Due date must be on or after the sale date.' })
   .refine(value => new Set(value.items.map(item => item.productId)).size === value.items.length, { path: ['items'], message: 'Each product should appear once. Increase its quantity instead.' });
+export const saleSchema = saleRules(saleFields.extend({ id: z.uuid() }));
+// On edit, amountPaid is the amount received at the time of sale; later repayments are kept as recorded.
+export const saleUpdateSchema = saleRules(saleFields);
 export const paymentSchema = z.object({ id: z.uuid(), date: pastDay, amount: amount.refine(value => value > 0, 'Enter a payment greater than zero.'), method: z.enum(paymentMethods), note: optionalText(500) });
-export const openingSchema = z.object({ id: z.uuid(), date: pastDay, amount: amount.refine(value => value > 0, 'Enter a balance greater than zero.'), dueDate: daySchema.optional(), notes: optionalText(1500) })
-  .refine(value => !value.dueDate || value.dueDate >= value.date, { path: ['dueDate'], message: 'Due date must be on or after the balance date.' });
+const openingFields = z.object({ date: pastDay, amount: amount.refine(value => value > 0, 'Enter a balance greater than zero.'), dueDate: daySchema.optional(), notes: optionalText(1500) });
+const openingRules = schema => schema.refine(value => !value.dueDate || value.dueDate >= value.date, { path: ['dueDate'], message: 'Due date must be on or after the balance date.' });
+export const openingSchema = openingRules(openingFields.extend({ id: z.uuid() }));
+export const openingUpdateSchema = openingRules(openingFields);
 export const rangeSchema = z.object({
   from: daySchema, to: daySchema, channel: z.enum(['all', 'online', 'shop']).default('all'),
 }).refine(value => value.from <= value.to, 'Start date must be before the end date.')

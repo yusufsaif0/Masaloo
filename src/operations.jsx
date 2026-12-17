@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, CalendarClock, FileText, ImagePlus, Pencil, Plus, RefreshCw, Wallet } from 'lucide-react';
+import { ArrowRight, CalendarClock, FileText, ImagePlus, Plus, RefreshCw, Wallet } from 'lucide-react';
 import { api } from './api';
 import { Dialog } from './components';
 import { useStore } from './store';
 import { indiaToday, paymentMethods } from '../shared/sales';
-import { cash, dayLabel, FinanceState, Pager, query } from './finance-ui';
+import { cash, ConfirmDelete, dayLabel, ExportButton, FinanceState, Pager, query, RowActions } from './finance-ui';
 import './finance.css';
 import './operations.css';
 
@@ -36,10 +36,10 @@ export default function Operations({ mode, revision }) {
 }
 
 function Records({ mode, revision }) {
-  const billMode = mode === 'bills', { notify } = useStore();
+  const billMode = mode === 'bills', { notify, user } = useStore();
   const [filters, setFilters] = useState({ kind: billMode ? 'bill' : 'running', month: '', state: 'all', search: '', page: 1 });
   const report = useOperations('/records?' + query(filters), revision);
-  const [form, setForm] = useState(null), [detail, setDetail] = useState(null);
+  const [form, setForm] = useState(null), [detail, setDetail] = useState(null), [editing, setEditing] = useState(null), [removing, setRemoving] = useState(null);
   const change = (key, value) => setFilters(current => ({ ...current, [key]: value, page: 1 }));
   const saved = () => { setForm(null); report.refresh(); notify('Record saved.'); };
   return <div className="operations-module">
@@ -53,21 +53,26 @@ function Records({ mode, revision }) {
       <label>Payment status<select aria-label="Payment status" value={filters.state} onChange={event => change('state', event.target.value)}>{['all', 'unpaid', 'partial', 'paid', 'overdue', 'cancelled'].map(status => <option key={status} value={status}>{status === 'all' ? 'All active records' : status === 'partial' ? 'Part paid' : status[0].toUpperCase() + status.slice(1)}</option>)}</select></label>
       <label>Search records<input type="search" maxLength={100} placeholder="Payee, title or bill number" value={filters.search} onChange={event => change('search', event.target.value)} /></label>
       <button className="text-link" onClick={() => setFilters({ kind: billMode ? 'bill' : 'running', month: '', state: 'all', search: '', page: 1 })}>Clear filters</button>
+      {report.data && <ExportButton disabled={report.loading} filename={`${billMode ? 'bills' : 'salary-rent'}-page-${report.data.page}.csv`} label="Export this page" headings={['Type', 'Title', 'Payee', 'Bill number', 'Month', 'Record date', 'Due date', 'Total INR', 'Paid INR', 'Remaining INR', 'Status']} rows={report.data.records.map(r => [kindLabel[r.kind], r.title, r.payeeName, r.billNumber || '', r.period || '', r.date, r.dueDate, (r.totalPaise / 100).toFixed(2), (r.paidPaise / 100).toFixed(2), (r.status === 'cancelled' ? 0 : r.outstandingPaise / 100).toFixed(2), r.status === 'cancelled' ? 'cancelled' : r.paidPaise === r.totalPaise ? 'paid' : r.overdue ? 'overdue' : r.paidPaise ? 'part paid' : 'unpaid'])} />}
     </div>
     <FinanceState {...report}>{report.data && <>
       {filters.state !== 'cancelled' && <div className="finance-stats">{[['Recorded amount', report.data.summary.totalPaise], ['Paid out', report.data.summary.paidPaise], ['Remaining to pay', report.data.summary.outstandingPaise], ['Overdue', report.data.summary.overduePaise]].map(([label, value]) => <article key={label}><span>{label}</span><strong>{cash(value)}</strong><small>Matching the selected filters</small></article>)}</div>}
-      {report.data.records.length ? <div className="table-wrap"><table><thead><tr><th>Record / payee</th><th>Due date</th><th>Total</th><th>Paid / remaining</th><th>Status</th><th>Actions</th></tr></thead><tbody>{report.data.records.map(record => <tr key={record.id}><td><strong>{record.title}</strong><small className="finance-cell-sub">{record.payeeName} · {kindLabel[record.kind]}</small>{record.period && <small className="finance-cell-sub">For {record.period}</small>}{record.billNumber && <small className="finance-cell-sub">Bill {record.billNumber}</small>}</td><td>{dayLabel(record.dueDate)}</td><td>{cash(record.totalPaise)}</td><td>{cash(record.paidPaise)}<small className="finance-cell-sub">{record.status === 'cancelled' ? 'Cancelled' : `${cash(record.outstandingPaise)} remaining`}</small></td><td><RecordStatus record={record} /></td><td><button className="button outline operations-small" onClick={() => setDetail(record.id)}>View / pay</button></td></tr>)}</tbody></table></div> : <div className="empty-state"><CalendarClock size={35} /><h2>No matching records.</h2><p>Add a record or change the filters.</p></div>}
+      {report.data.records.length ? <div className="table-wrap"><table><thead><tr><th>Record / payee</th><th>Due date</th><th>Total</th><th>Paid / remaining</th><th>Status</th><th>Actions</th></tr></thead><tbody>{report.data.records.map(record => <tr key={record.id}><td><strong>{record.title}</strong><small className="finance-cell-sub">{record.payeeName} · {kindLabel[record.kind]}</small>{record.period && <small className="finance-cell-sub">For {record.period}</small>}{record.billNumber && <small className="finance-cell-sub">Bill {record.billNumber}</small>}</td><td>{dayLabel(record.dueDate)}</td><td>{cash(record.totalPaise)}</td><td>{cash(record.paidPaise)}<small className="finance-cell-sub">{record.status === 'cancelled' ? 'Cancelled' : `${cash(record.outstandingPaise)} remaining`}</small></td><td><RecordStatus record={record} /></td><td><RowActions name={record.title} onEdit={record.status === 'active' ? () => setEditing(record) : undefined} onDelete={user.role === 'owner' ? () => setRemoving(record) : undefined}><button className="button outline operations-small" onClick={() => setDetail(record.id)}>View / pay</button></RowActions></td></tr>)}</tbody></table></div> : <div className="empty-state"><CalendarClock size={35} /><h2>No matching records.</h2><p>Add a record or change the filters.</p></div>}
       <Pager data={report.data} onChange={page => change('page', page)} />
     </>}</FinanceState>
     {form && <RecordForm kind={form} onClose={() => setForm(null)} onSaved={saved} />}
     {detail && <RecordDetails id={detail} onClose={() => setDetail(null)} onChanged={report.refresh} />}
+    {editing && <RecordForm kind={editing.kind} record={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); report.refresh(); notify('Record updated.'); }} />}
+    {removing && <ConfirmDelete message={`${removing.title} for ${removing.payeeName} (${cash(removing.totalPaise)}) will be deleted together with its payment history${removing.imageUrl ? ' and saved bill image' : ''}.`} onClose={() => setRemoving(null)} onConfirm={async () => { await api(`${endpoint}/records/${removing.id}`, { method: 'DELETE' }); setRemoving(null); report.refresh(); notify('Record deleted.'); }} />}
   </div>;
 }
 
-function RecordForm({ kind, onClose, onSaved }) {
-  const bill = kind === 'bill';
+function RecordForm({ kind, record, onClose, onSaved }) {
+  const bill = kind === 'bill', editing = Boolean(record);
   const [id] = useState(() => crypto.randomUUID()), [file, setFile] = useState(null), [preview, setPreview] = useState('');
-  const [form, setForm] = useState({ title: kindLabel[kind], payeeName: '', billNumber: '', period: indiaToday().slice(0, 7), date: indiaToday(), dueDate: indiaToday(), total: '', amountPaid: '0', paymentMethod: 'cash', notes: '', ocrText: '' });
+  const [form, setForm] = useState(() => record
+    ? { title: record.title, payeeName: record.payeeName, billNumber: record.billNumber || '', period: record.period || indiaToday().slice(0, 7), date: record.date, dueDate: record.dueDate, total: (record.totalPaise / 100).toFixed(2), amountPaid: (record.paidPaise / 100).toFixed(2), paymentMethod: 'cash', notes: record.notes || '', ocrText: record.ocrText || '' }
+    : { title: kindLabel[kind], payeeName: '', billNumber: '', period: indiaToday().slice(0, 7), date: indiaToday(), dueDate: indiaToday(), total: '', amountPaid: '0', paymentMethod: 'cash', notes: '', ocrText: '' });
   const [reviewed, setReviewed] = useState(false), [reading, setReading] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [extraction, setExtraction] = useState(null), controller = useRef(null);
   const change = (key, value) => { setForm(current => ({ ...current, [key]: value })); setReviewed(false); };
@@ -95,15 +100,21 @@ function RecordForm({ kind, onClose, onSaved }) {
   async function submit(event) {
     event.preventDefault(); setBusy(true); setError('');
     try {
+      if (editing) {
+        const { amountPaid, paymentMethod, ...fields } = form;
+        await api(`${endpoint}/records/${record.id}`, { method: 'PUT', body: { ...fields, reviewed, period: bill ? undefined : form.period } });
+        return onSaved();
+      }
       const details = { ...form, id, kind, reviewed, period: bill ? undefined : form.period, ocrConfidence: extraction?.confidence };
       let body = details;
       if (bill) { body = new FormData(); body.append('details', JSON.stringify(details)); body.append('image', file); }
       await api(endpoint + '/records', { method: 'POST', body }); onSaved();
     } catch (failure) { setError(failure.message); setBusy(false); }
   }
-  return <Dialog title={bill ? 'Review bill before saving' : `Record ${kind === 'salary' ? 'employee salary' : 'shop rent'}`} className={bill ? 'operations-bill-dialog' : ''} onClose={close}>
+  return <Dialog title={editing ? `Edit ${kindLabel[kind].toLowerCase()}` : bill ? 'Review bill before saving' : `Record ${kind === 'salary' ? 'employee salary' : 'shop rent'}`} className={bill && !editing ? 'operations-bill-dialog' : ''} onClose={close}>
     <form onSubmit={submit} className="finance-form">
-      {bill && <><p className="muted">Choose an image, read its text, then correct anything that is wrong. Nothing is added to the register until you save.</p>
+      {editing && record.imageUrl && <a className="operations-saved-image" href={record.imageUrl} target="_blank" rel="noreferrer"><img src={record.imageUrl} alt="Saved bill" /><span>Open saved bill image</span></a>}
+      {bill && !editing && <><p className="muted">Choose an image, read its text, then correct anything that is wrong. Nothing is added to the register until you save.</p>
         <label>Bill image<input type="file" accept="image/jpeg,image/png,image/webp" onChange={selectFile} disabled={reading || busy} required /></label>
         {file && <div className="operations-scan"><div className="operations-image"><a href={preview} target="_blank" rel="noreferrer"><img src={preview} alt="Bill selected for review" /></a><small>Open image to check the original</small></div><div><button className="button outline" type="button" disabled={reading || busy} onClick={extract}>{reading ? <RefreshCw size={16} className="operations-spin" /> : <FileText size={16} />}{reading ? 'Reading Hindi + English…' : 'Read text & amount'}</button><p className="finance-note">Clear, straight photos work best. You can also enter the details manually.</p>{extraction && <p className="finance-note">Reading confidence: {Math.round(extraction.confidence)}%. Always compare the amount with the image.</p>}</div></div>}
         {extraction?.warnings.length > 0 && <div className="notice operations-warning" role="status">{extraction.warnings.map(warning => <p key={warning}>{warning}</p>)}</div>}
@@ -113,15 +124,16 @@ function RecordForm({ kind, onClose, onSaved }) {
         <label>{kind === 'salary' ? 'Employee name' : kind === 'rent' ? 'Landlord / payee name' : 'Supplier / payee name'}<input required maxLength={150} value={form.payeeName} onChange={event => change('payeeName', event.target.value)} /></label>
         {bill ? <label>Bill number (optional)<input maxLength={100} value={form.billNumber} onChange={event => change('billNumber', event.target.value)} /></label> : <label>{kind === 'salary' ? 'Salary month' : 'Rent month'}<input type="month" required value={form.period} onChange={event => change('period', event.target.value)} /></label>}
         <div className="form-row"><label>{bill ? 'Bill date' : 'Record date'}<input type="date" required max={indiaToday()} value={form.date} onChange={event => change('date', event.target.value)} /></label><label>Payment due date<input type="date" required min={form.date} value={form.dueDate} onChange={event => change('dueDate', event.target.value)} /></label></div>
-        <div className="form-row"><label>Total amount (₹)<input type="number" min="0.01" max="1000000000" step="0.01" required value={form.total} onChange={event => change('total', event.target.value)} /></label><label>Amount already paid (₹)<input type="number" min="0" max={form.total || 1000000000} step="0.01" required value={form.amountPaid} onChange={event => change('amountPaid', event.target.value)} /></label></div>
-        {Number(form.amountPaid) > 0 && <Method value={form.paymentMethod} onChange={event => change('paymentMethod', event.target.value)} />}
+        <div className="form-row"><label>Total amount (₹)<input type="number" min={editing && record.paidPaise ? (record.paidPaise / 100).toFixed(2) : '0.01'} max="1000000000" step="0.01" required value={form.total} onChange={event => change('total', event.target.value)} /></label><label>Amount already paid (₹)<input type="number" min="0" max={form.total || 1000000000} step="0.01" required readOnly={editing} value={form.amountPaid} onChange={event => change('amountPaid', event.target.value)} /></label></div>
+        {editing && <p className="finance-note">Payments are kept as recorded. Use View / pay to add a payment.</p>}
+        {!editing && Number(form.amountPaid) > 0 && <Method value={form.paymentMethod} onChange={event => change('paymentMethod', event.target.value)} />}
         <p className="finance-due-preview">Remaining to pay <strong>{cash(Math.max(0, Math.round((Number(form.total || 0) - Number(form.amountPaid || 0)) * 100)))}</strong></p>
         {bill && <label>Extracted text — editable<textarea aria-label="Extracted bill text" rows={5} maxLength={20000} value={form.ocrText} onChange={event => change('ocrText', event.target.value)} placeholder="Extracted Hindi / English text will appear here." /></label>}
         <label>Notes (optional)<textarea rows={2} maxLength={2000} value={form.notes} onChange={event => change('notes', event.target.value)} /></label>
         <label className="operations-confirm"><input type="checkbox" checked={reviewed} required onChange={event => setReviewed(event.target.checked)} />I checked the details, total and due date{bill ? ' against the bill image' : ''}.</label>
       </fieldset>
       <ErrorMessage error={error} />
-      <div className="dialog-buttons"><button className="button outline" type="button" disabled={busy} onClick={close}>Cancel</button><button className="button gold" disabled={busy || reading || !reviewed || (bill && !file)}>{busy ? 'Saving…' : bill ? 'Save reviewed bill' : 'Save record'}<ArrowRight size={15} /></button></div>
+      <div className="dialog-buttons"><button className="button outline" type="button" disabled={busy} onClick={close}>Cancel</button><button className="button gold" disabled={busy || reading || !reviewed || (bill && !editing && !file)}>{busy ? 'Saving…' : editing ? 'Save changes' : bill ? 'Save reviewed bill' : 'Save record'}<ArrowRight size={15} /></button></div>
     </form>
   </Dialog>;
 }
@@ -156,14 +168,15 @@ function RecordDetails({ id, onClose, onChanged }) {
 }
 
 function Contacts({ revision }) {
-  const [filters, setFilters] = useState({ type: 'all', status: 'active', search: '', page: 1 }), [edit, setEdit] = useState(null);
+  const [filters, setFilters] = useState({ type: 'all', status: 'active', search: '', page: 1 }), [edit, setEdit] = useState(null), [removing, setRemoving] = useState(null);
   const report = useOperations('/contacts?' + query(filters), revision), { notify } = useStore();
   const change = (key, value) => setFilters(current => ({ ...current, [key]: value, page: 1 }));
   return <div className="operations-module"><div className="operations-intro"><p>Keep customer, hotel and supplier phone numbers, addresses, GST details, and notes in one directory.</p><button className="button gold" onClick={() => setEdit({})}><Plus size={16} />Add contact</button></div>
     <p className="finance-note">This is your business contact directory. Customer balances and repayments are managed in the Udhari ledger.</p>
     <div className="finance-filters"><label>Contact type<select aria-label="Contact type" value={filters.type} onChange={event => change('type', event.target.value)}>{['all', 'customer', 'hotel', 'supplier'].map(type => <option key={type} value={type}>{type === 'all' ? 'All types' : type[0].toUpperCase() + type.slice(1)}</option>)}</select></label><label>Contact status<select aria-label="Contact status" value={filters.status} onChange={event => change('status', event.target.value)}><option value="active">Active</option><option value="archived">Archived</option><option value="all">All contacts</option></select></label><label>Search contacts<input type="search" maxLength={100} value={filters.search} onChange={event => change('search', event.target.value)} placeholder="Name, phone, email or GST number" /></label></div>
-    <FinanceState {...report}>{report.data && <>{report.data.contacts.length ? <div className="table-wrap"><table><thead><tr><th>Name / type</th><th>Contact</th><th>Address / GST</th><th>Actions</th></tr></thead><tbody>{report.data.contacts.map(contact => <tr key={contact.id}><td><strong>{contact.name}</strong><small className="finance-cell-sub">{contact.type}{!contact.active ? ' · Archived' : ''}</small>{contact.contactPerson && <small className="finance-cell-sub">{contact.contactPerson}</small>}</td><td>{contact.phone ? <a href={`tel:${contact.phone.replace(/[^+\d]/g, '')}`}>{contact.phone}</a> : '—'}{contact.email && <a className="finance-cell-sub" href={`mailto:${contact.email}`}>{contact.email}</a>}</td><td className="operations-address">{contact.address || '—'}{contact.gstNumber && <small className="finance-cell-sub">GST: {contact.gstNumber}</small>}</td><td><button className="icon-button" aria-label={`Edit ${contact.name}`} onClick={() => setEdit(contact)}><Pencil size={16} /></button></td></tr>)}</tbody></table></div> : <div className="empty-state"><h2>No matching contacts.</h2><p>Add a customer, hotel or supplier to start your directory.</p></div>}<Pager data={report.data} onChange={page => change('page', page)} /></>}</FinanceState>
+    <FinanceState {...report}>{report.data && <>{report.data.contacts.length ? <div className="table-wrap"><table><thead><tr><th>Name / type</th><th>Contact</th><th>Address / GST</th><th>Actions</th></tr></thead><tbody>{report.data.contacts.map(contact => <tr key={contact.id}><td><strong>{contact.name}</strong><small className="finance-cell-sub">{contact.type}{!contact.active ? ' · Archived' : ''}</small>{contact.contactPerson && <small className="finance-cell-sub">{contact.contactPerson}</small>}</td><td>{contact.phone ? <a href={`tel:${contact.phone.replace(/[^+\d]/g, '')}`}>{contact.phone}</a> : '—'}{contact.email && <a className="finance-cell-sub" href={`mailto:${contact.email}`}>{contact.email}</a>}</td><td className="operations-address">{contact.address || '—'}{contact.gstNumber && <small className="finance-cell-sub">GST: {contact.gstNumber}</small>}</td><td><RowActions name={contact.name} onEdit={() => setEdit(contact)} onDelete={() => setRemoving(contact)} /></td></tr>)}</tbody></table></div> : <div className="empty-state"><h2>No matching contacts.</h2><p>Add a customer, hotel or supplier to start your directory.</p></div>}<Pager data={report.data} onChange={page => change('page', page)} /></>}</FinanceState>
     {edit && <ContactForm contact={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); report.refresh(); notify('Contact saved.'); }} />}
+    {removing && <ConfirmDelete title="Delete this contact?" message={`${removing.name} will be removed from your business directory. Bills and payments keep the payee name. To keep the contact but hide it, edit it and uncheck “Active contact” instead.`} label="Delete contact" onClose={() => setRemoving(null)} onConfirm={async () => { await api(`${endpoint}/contacts/${removing.id}`, { method: 'DELETE' }); setRemoving(null); report.refresh(); notify('Contact deleted.'); }} />}
   </div>;
 }
 function ContactForm({ contact, onClose, onSaved }) {

@@ -152,6 +152,18 @@ export function wholesaleAdminRouter({ storage } = {}) {
     if (!buyer) fail(404, 'Buyer not found.');
     res.json({ buyer: publicBuyer(buyer) });
   });
+  // Deleting a buyer ends their access; their past enquiries keep the username snapshot.
+  router.delete('/buyers/:id', async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) fail(400, 'Invalid buyer account.');
+    const buyer = await WholesaleBuyer.findByIdAndDelete(req.params.id);
+    if (!buyer) fail(404, 'Buyer not found.');
+    res.json({ ok: true });
+  });
+  router.delete('/enquiries/:id', async (req, res) => {
+    const enquiry = await WholesaleEnquiry.findOneAndDelete({ id: z.uuid().parse(req.params.id) });
+    if (!enquiry) fail(404, 'Enquiry not found.');
+    res.json({ ok: true });
+  });
   router.get('/enquiries', async (req, res) => {
     const page = pageNumber(req.query), status = z.enum(['all', 'new', 'contacted', 'quoted', 'closed']).default('all').parse(req.query.status), search = term(req.query.search), limit = 20;
     const match = status === 'all' ? {} : { status };

@@ -30,6 +30,7 @@ const saleSchema = new Schema({
   status: { type: String, enum: ['completed', 'cancelled'], default: 'completed' },
   createdBy: { type: Schema.Types.ObjectId, ref: 'Team' }, cancelledBy: { type: Schema.Types.ObjectId, ref: 'Team' },
   cancelledAt: Date, cancellationReason: String,
+  editedBy: { type: Schema.Types.ObjectId, ref: 'Team' }, editedAt: Date,
 }, { timestamps: true });
 saleSchema.index({ channel: 1, externalReference: 1 }, { unique: true, partialFilterExpression: { externalReference: { $type: 'string' } } });
 saleSchema.index({ status: 1, kind: 1, date: 1, channel: 1 });

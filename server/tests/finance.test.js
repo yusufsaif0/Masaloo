@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { createApp } from '../app.js';
 import { Team, Product } from '../models.js';
 import { Sale, LedgerCustomer } from '../finance-models.js';
+import { ExpenseRecord } from '../operations-models.js';
 import { initialProducts } from '../../shared/catalog.js';
 import { indiaToday, monthBounds } from '../../shared/sales.js';
 
@@ -186,6 +187,85 @@ test('sales register, udhari payments, and channel reports preserve financial to
       await Product.deleteOne({ id: 'haldi-powder' });
       assert.equal((await request(`/sales/${shopId}`)).data.sale.items[0].name, 'Haldi Powder');
       assert.equal((await request('/reports/top-products?from=2025-01-01&to=2025-02-28')).data.products[0].productId, 'haldi-powder');
+    });
+    await t.test('editing a sale updates daily sales, udhari and monthly totals together and keeps repayments', async () => {
+      const edit = { date: '2025-01-31', channel: 'shop', customerId, items: [{ productId: 'haldi-powder', quantity: 3, unitPrice: 200.10 }], amountPaid: 100, paymentMethod: 'upi', dueDate: '2025-02-05' };
+      const result = await request(`/sales/${shopId}`, { method: 'PUT', role: 'manager', body: edit });
+      assert.equal(result.status, 200);
+      assert.equal(result.data.sale.items[0].name, 'Haldi Powder');
+      assert.equal(result.data.sale.totalPaise, 60030);
+      assert.equal(result.data.sale.paidPaise, 15010);
+      assert.deepEqual(result.data.sale.payments.map(p => [p.kind, p.amountPaise]), [['initial', 10000], ['repayment', 5010]]);
+      const january = (await request('/reports/monthly?month=2025-01')).data.summary;
+      assert.equal(january.totalPaise, 60030);
+      assert.equal(january.outstandingPaise, 45020);
+      assert.equal((await request(`/customers/${customerId}`)).data.customer.outstandingPaise, 65040);
+      assert.equal((await request(`/sales/${shopId}`, { method: 'PUT', body: { ...edit, date: '2025-02-11' } })).status, 400);
+      assert.equal((await request(`/sales/${shopId}`, { method: 'PUT', body: { ...edit, amountPaid: 600 } })).status, 400);
+      assert.equal((await request(`/sales/${shopId}`, { method: 'PUT', body: { ...edit, customerId: undefined } })).status, 400);
+      assert.equal((await request('/sales?from=2025-01-01&to=2025-02-28&payment=due')).data.total, 2);
+    });
+    await t.test('customer edits flow to their sales; customers with records cannot be deleted', async () => {
+      assert.equal((await request(`/customers/${customerId}`, { method: 'PUT', body: { name: 'Ravi Traders', phone: '9876500000' } })).status, 200);
+      const sale = (await request(`/sales/${shopId}`)).data.sale;
+      assert.equal(sale.customerName, 'Ravi Traders');
+      assert.equal(sale.customerPhone, '9876500000');
+      assert.equal((await request(`/customers/${customerId}`, { method: 'DELETE' })).status, 409);
+      const spare = uuid();
+      await request('/customers', { method: 'POST', body: { id: spare, name: 'Spare customer' } });
+      assert.equal((await request(`/customers/${spare}`, { method: 'DELETE', role: 'manager' })).status, 403);
+      assert.equal((await request(`/customers/${spare}`, { method: 'DELETE' })).status, 200);
+      assert.equal(await LedgerCustomer.countDocuments({ id: spare }), 0);
+    });
+    await t.test('owners can remove a mistaken repayment and edit or delete records', async () => {
+      const repayment = (await request(`/sales/${shopId}`)).data.sale.payments.find(p => p.kind === 'repayment');
+      assert.equal((await request(`/sales/${shopId}/payments/${repayment.id}`, { method: 'DELETE', role: 'manager' })).status, 403);
+      const removed = await request(`/sales/${shopId}/payments/${repayment.id}`, { method: 'DELETE' });
+      assert.equal(removed.status, 200);
+      assert.equal(removed.data.sale.paidPaise, 10000);
+      assert.equal(removed.data.sale.payments.length, 1);
+      assert.equal((await request(`/sales/${openingId}`, { method: 'PUT', body: { date: '2024-12-01', amount: 5 } })).status, 400);
+      const opening = await request(`/sales/${openingId}`, { method: 'PUT', body: { date: '2024-12-01', amount: 30, notes: 'Corrected' } });
+      assert.equal(opening.status, 200);
+      assert.equal(opening.data.sale.totalPaise, 3000);
+      assert.equal(opening.data.sale.dueDate, undefined);
+      assert.equal((await request(`/sales/${laterId}`, { method: 'DELETE', role: 'manager' })).status, 403);
+      assert.equal((await request(`/sales/${laterId}`, { method: 'DELETE' })).status, 200);
+      assert.equal((await request('/reports/monthly?month=2025-02')).data.summary.totalPaise, 39040);
+      assert.equal((await request(`/customers/${customerId}`)).data.total, 2);
+      assert.equal((await request(`/sales/${laterId}`)).status, 404);
+    });
+    await t.test('business overview combines sales, udhari, bills, salary and rent into profit or loss', async () => {
+      const expense = (kind, extra) => ({ id: uuid(), requestFingerprint: 'test', kind, title: kind, payeeName: 'Payee', status: 'active', ...extra });
+      await ExpenseRecord.create([
+        expense('salary', { period: '2025-01', date: '2025-02-01', dueDate: '2025-02-05', totalPaise: 10000, paidPaise: 0 }),
+        expense('bill', { date: '2025-01-15', dueDate: '2025-01-20', totalPaise: 20000, paidPaise: 5000, payments: [{ id: uuid(), amountPaise: 5000, date: '2025-01-15', method: 'cash' }] }),
+        expense('rent', { period: '2025-01', date: '2025-01-01', dueDate: '2025-01-05', totalPaise: 99999, paidPaise: 0, status: 'cancelled' }),
+      ]);
+      const result = await request('/reports/overview?from=2025-01-01&to=2025-01-31', { role: 'manager' });
+      assert.equal(result.status, 200);
+      const report = result.data;
+      assert.equal(report.sales.totalPaise, 60030);
+      assert.equal(report.expenses.salary.totalPaise, 10000);
+      assert.equal(report.expenses.bill.outstandingPaise, 15000);
+      assert.equal(report.expenses.rent.totalPaise, 0);
+      assert.equal(report.expensePaise, 30000);
+      assert.equal(report.profitPaise, 30030);
+      assert.equal(report.paidOutPaise, 5000);
+      assert.equal(report.cashFlowPaise, report.sales.collectedPaise - 5000);
+      assert.deepEqual(report.months.map(m => [m.month, m.profitPaise]), [['2025-01', 30030]]);
+      assert.equal(report.udhari.outstandingPaise, (await request('/customers')).data.summary.outstandingPaise);
+      assert.equal(report.trend.length, 12);
+      assert.deepEqual([report.trend[0].month, report.trend.at(-1).month, report.trend.at(-1).profitPaise], ['2024-02', '2025-01', 30030]);
+      assert.equal(report.dueCustomers[0].overduePaise, Math.max(...report.dueCustomers.map(c => c.overduePaise)));
+      assert.ok(report.dueCustomers.every(c => c.outstandingPaise > 0));
+      assert.equal(report.payables.outstandingPaise, 25000);
+      assert.equal(report.payables.items[0].kind, 'bill');
+      assert.equal(report.topProducts[0].productId, 'haldi-powder');
+      assert.equal(report.topProducts[0].totalPaise, 60030);
+      assert.ok(report.recentSales.length > 0 && report.recentSales.every(s => s.reference.startsWith('MS-')));
+      assert.equal((await request('/reports/overview?from=2025-02-01&to=2025-01-01')).status, 400);
+      assert.equal((await request('/reports/overview', { role: 'editor' })).status, 403);
     });
   } finally {
     await removeTestDirectory(uploadDirectory);

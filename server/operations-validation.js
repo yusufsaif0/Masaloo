@@ -20,3 +20,9 @@ export const expenseSchema = z.object({
 }).refine(v => v.amountPaid <= v.total, { path: ['amountPaid'], message: 'Payment cannot exceed the total.' })
   .refine(v => v.dueDate >= v.date, { path: ['dueDate'], message: 'Due date cannot precede the record date.' })
   .refine(v => v.kind === 'bill' || Boolean(v.period), { path: ['period'], message: 'Choose the salary or rent month.' });
+// Editing keeps the record type, bill image and payment history; payments are managed separately.
+export const expenseUpdateSchema = z.object({
+  title: z.string().trim().min(1).max(150), payeeName: z.string().trim().min(1).max(150), billNumber: text(100),
+  period: monthSchema.optional(), date: daySchema.refine(v => v <= indiaToday(), 'Record date cannot be in the future.'), dueDate: daySchema,
+  total: amount.refine(v => v > 0, 'Enter a total greater than zero.'), notes: text(2000), ocrText: text(20000), reviewed: z.literal(true),
+}).refine(v => v.dueDate >= v.date, { path: ['dueDate'], message: 'Due date cannot precede the record date.' });

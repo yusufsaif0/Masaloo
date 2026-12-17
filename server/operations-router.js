@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { BusinessContact, ExpenseRecord } from './operations-models.js';
-import { contactSchema, createContactSchema, expenseSchema, paymentSchema } from './operations-validation.js';
+import { contactSchema, createContactSchema, expenseSchema, expenseUpdateSchema, paymentSchema } from './operations-validation.js';
 import { pageSchema, monthSchema } from './finance-validation.js';
 import { indiaToday, toPaise } from '../shared/sales.js';
 import { escapedRegex } from './finance-reports.js';
@@ -23,6 +23,9 @@ const view = value => {
     overdue: record.status === 'active' && record.paidPaise < record.totalPaise && record.dueDate < indiaToday(),
     imageUrl: imageName ? `/api/admin/operations/records/${record.id}/image` : null };
 };
+const normal = value => value.toLocaleLowerCase('en-IN').replace(/\s+/g, ' ').trim();
+const periodKeyFor = data => data.kind !== 'bill' ? `${data.kind}:${normal(data.payeeName)}:${data.kind === 'rent' ? normal(data.title) + ':' : ''}${data.period}` : undefined;
+const ownerOnly = req => { if (req.user.role !== 'owner') fail(403, 'Only the owner can delete payment records.'); };
 function replay(existing, expected, res) {
   if (existing.requestFingerprint !== expected) fail(409, 'This save request was already used with different details. Check the saved record before creating another.');
   return res.json({ record: view(existing), replayed: true });
@@ -54,6 +57,13 @@ export function operationsRouter({ storage, reader = readBill }) {
     const contact = await BusinessContact.findOneAndUpdate({ id: id(req) }, { $set: contactSchema.parse(req.body) }, { new: true, runValidators: true });
     if (!contact) fail(404, 'Contact not found.');
     res.json({ contact });
+  });
+  router.delete('/contacts/:id', async (req, res) => {
+    const contact = await BusinessContact.findOneAndDelete({ id: id(req) });
+    if (!contact) fail(404, 'Contact not found.');
+    // Records keep their payee name; only the link to the deleted contact is removed.
+    await ExpenseRecord.updateMany({ contactId: contact.id }, { $unset: { contactId: 1 } });
+    res.json({ ok: true });
   });
 
   router.post('/bills/preview', upload.single('image'), async (req, res) => {
@@ -114,8 +124,7 @@ export function operationsRouter({ storage, reader = readBill }) {
     }
     const { total, amountPaid, paymentMethod, reviewed, ...fields } = data;
     const totalPaise = toPaise(total), paidPaise = toPaise(amountPaid);
-    const normal = value => value.toLocaleLowerCase('en-IN').replace(/\s+/g, ' ').trim();
-    const periodKey = data.kind !== 'bill' ? `${data.kind}:${normal(data.payeeName)}:${data.kind === 'rent' ? normal(data.title) + ':' : ''}${data.period}` : undefined;
+    const periodKey = periodKeyFor(data);
     try {
       const record = await ExpenseRecord.create({ ...fields, requestFingerprint: hash, imageName, imageHash: imageHash || undefined,
         totalPaise, paidPaise, periodKey, status: 'active', createdBy: req.user._id,
@@ -172,6 +181,36 @@ export function operationsRouter({ storage, reader = readBill }) {
       { $set: { status: 'cancelled', cancellationReason: reason, cancelledAt: new Date(), cancelledBy: req.user._id }, $unset: { periodKey: 1 } }, { new: true });
     if (!record) fail(409, 'Only an active, fully unpaid record can be cancelled.');
     res.json({ record: view(record) });
+  });
+  router.put('/records/:id', async (req, res) => {
+    const existing = await ExpenseRecord.findOne({ id: id(req) }).lean();
+    if (!existing) fail(404, 'Record not found.');
+    if (existing.status !== 'active') fail(409, 'A cancelled record cannot be edited.');
+    const data = expenseUpdateSchema.parse(req.body), totalPaise = toPaise(data.total);
+    if (existing.kind !== 'bill' && !data.period) fail(400, 'Choose the salary or rent month.');
+    if (totalPaise < existing.paidPaise) fail(400, 'The total cannot be less than the amount already paid.');
+    // The payment made when the record was created shares its id and follows the record date.
+    if (existing.payments.some(payment => payment.id !== existing.id && payment.date < data.date)) fail(400, 'A payment on this record is dated before the new record date.');
+    const payments = existing.payments.map(payment => payment.id === existing.id ? { ...payment, date: data.date } : payment);
+    const { total, reviewed, period, ...fields } = data;
+    const set = { ...fields, totalPaise, payments }, unset = {};
+    if (existing.kind === 'bill') unset.period = 1;
+    else { set.period = period; set.periodKey = periodKeyFor({ ...data, kind: existing.kind }); }
+    try {
+      const record = await ExpenseRecord.findOneAndUpdate({ id: existing.id, status: 'active', updatedAt: existing.updatedAt }, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { new: true, runValidators: true });
+      if (!record) fail(409, 'This record changed while you were editing. Refresh and try again.');
+      res.json({ record: view(record) });
+    } catch (error) {
+      if (error.code === 11000) fail(409, 'A salary or rent record for this payee and month already exists.');
+      throw error;
+    }
+  });
+  router.delete('/records/:id', async (req, res) => {
+    ownerOnly(req);
+    const record = await ExpenseRecord.findOneAndDelete({ id: id(req) });
+    if (!record) fail(404, 'Record not found.');
+    if (record.imageName) await bills.removeImage(record.imageName).catch(() => {});
+    res.json({ ok: true });
   });
   return router;
 }

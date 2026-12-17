@@ -64,5 +64,9 @@ export function createImageStorage(directory = uploadDirectory()) {
       res.status(missing ? 404 : 503).json({ error: missing ? 'Image not found.' : 'Image storage is unavailable.' });
     });
   }
-  return { directory: base, prepare, existing, writeImage, serve };
+  async function removeImage(name) {
+    try { await unlink(await existing(name)); }
+    catch (error) { if (!['ENOENT', 'ENOTDIR'].includes(error.code) && error.status !== 404) throw error; }
+  }
+  return { directory: base, prepare, existing, writeImage, removeImage, serve };
 }
